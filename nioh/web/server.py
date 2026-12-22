@@ -9,11 +9,13 @@ from ..models.deepseek import DeepSeek
 from ..recognition.screenshot import MAX_BYTES, recognize
 from ..retrieval.chain import Assistant
 from ..retrieval.dialogue import Sessions
+from ..retrieval.profile import ProfileStore
 
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
+    "/profile.js": ("profile.js", "text/javascript"),
     "/debug.js": ("debug.js", "text/javascript"),
     "/gear.js": ("gear.js", "text/javascript"),
     "/editor.js": ("editor.js", "text/javascript"),
@@ -21,8 +23,9 @@ ASSETS = {
 }
 
 
-def create(assistant, port=8733, reload_config=False, database=":memory:"):
+def create(assistant, port=8733, reload_config=False, database=":memory:", profile_db=":memory:"):
     sessions = Sessions(assistant.remote.history, database)
+    profiles = ProfileStore(profile_db)
     gear = assistant.gear
     config_lock = Lock()
 
@@ -89,6 +92,13 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
             if url.path == "/api/graph":
                 q = parse_qs(url.query).get("q", [""])[0][:100]
                 return self.reply(assistant.graph.lookup(q))
+            if url.path == "/api/profile":
+                user = parse_qs(url.query).get("user", ["local"])[0]
+                if not isinstance(user, str) or not 0 < len(user) <= 64:
+                    return self.reply({"error": "用户标识无效"}, 400)
+                if assistant.remote.sensitive(user):
+                    return self.reply({"error": "疑似密钥，已拦截。"}, 422)
+                return self.reply(profiles.view(user))
             if url.path in ASSETS:
                 name, mime = ASSETS[url.path]
                 return self.reply(store.checked("nioh/web/" + name).read_bytes(), mime=mime)
@@ -106,6 +116,8 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
                 "/api/affixes",
                 "/api/match",
                 "/api/ocr",
+                "/api/profile",
+                "/api/feedback",
             ):
                 return self.reply({}, 404)
             if not refresh():
@@ -160,15 +172,62 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
                 if self.path == "/api/reset":
                     sessions.clear(token)
                     return self.reply({"cleared": True})
+                if self.path in ("/api/profile", "/api/feedback"):
+                    user = params.get("user", "local")
+                    if not isinstance(user, str) or not 0 < len(user) <= 64:
+                        raise ValueError
+                    if assistant.remote.sensitive(user):
+                        return self.reply({"error": "疑似密钥，已拦截。"}, 422)
+                    if self.path == "/api/feedback":
+                        session = params.get("session", "")
+                        turn = params.get("turn")
+                        verdict = params.get("verdict")
+                        if (
+                            not isinstance(session, str)
+                            or not 0 < len(session) <= 64
+                            or not isinstance(turn, int)
+                            or isinstance(turn, bool)
+                            or verdict not in ("up", "down")
+                        ):
+                            raise ValueError
+                        rows = sessions.history(session)
+                        if not 0 < turn <= len(rows):
+                            raise ValueError
+                        item = rows[turn - 1]
+                        router = (item.get("basis") or {}).get("意图路由")
+                        tool = router.get("工具", "") if isinstance(router, dict) else ""
+                        goal = router.get("目标", "") if isinstance(router, dict) else ""
+                        profiles.feedback(
+                            user, session, turn, verdict, item.get("mode", ""), tool, goal
+                        )
+                        return self.reply(
+                            {"recorded": True, "feedback": profiles.view(user)["feedback"]}
+                        )
+                    action = params.get("action", "get")
+                    if action == "clear":
+                        return self.reply(profiles.clear(user))
+                    if action == "set":
+                        patch = {
+                            key: params[key]
+                            for key in ("style", "allow_amulet", "graces")
+                            if key in params
+                        }
+                        if not patch:
+                            raise ValueError
+                        return self.reply(profiles.set_preferences(user, patch, gear.graces))
+                    raise ValueError
                 q = params.get("question", "")
                 source = params.get("source", "all")
                 required = params.get("required", [])
                 online = params.get("online", False)
+                user = params.get("user", "local")
                 if (
                     not isinstance(q, str)
                     or not 0 < len(q.strip()) <= 500
                     or source not in ("all", "wiki", "local", "catalog", "free")
                     or not isinstance(online, bool)
+                    or not isinstance(user, str)
+                    or not 0 < len(user) <= 64
                     or (source == "free" and (required or self.path != "/api/ask"))
                     or not isinstance(required, list)
                     or len(required) > 8
@@ -183,6 +242,12 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
             if self.path == "/api/search":
                 return self.reply(assistant.index.search(**params))
             params["online"] = online
+            if self.path == "/api/ask":
+                intercepted = profiles.intercept(user, q.strip(), gear.graces)
+                if intercepted:
+                    token, history, _ = sessions.read_context(token, q)
+                    sessions.append(token, history, q.strip(), intercepted)
+                    return self.reply({**intercepted, "session": token})
             started = perf_counter()
             token, history, memory = sessions.read_context(token, q)
             read_ms = round((perf_counter() - started) * 1000, 3)
@@ -193,10 +258,12 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
                     "memory": memory,
                     "started": started,
                     "read_ms": read_ms,
+                    "preferences": profiles.preferences(user),
                 }
             )
             if assistant.remote.sensitive(json.dumps(result, ensure_ascii=False)):
                 return self.reply({}, 422)
+            profiles.observe(user, q.strip(), result, gear.graces)
             sessions.append(token, history, q.strip(), result)
             self.reply({**result, "session": token})
 
@@ -211,6 +278,9 @@ if __name__ == "__main__":
     db = store.checked("data/conversations.sqlite")
     for suffix in ("-journal", "-wal", "-shm"):
         store.checked("data/conversations.sqlite" + suffix)
-    with create(app, reload_config=True, database=db) as server:
+    profile_db = store.checked("data/profile.sqlite")
+    for suffix in ("-journal", "-wal", "-shm"):
+        store.checked("data/profile.sqlite" + suffix)
+    with create(app, reload_config=True, database=db, profile_db=profile_db) as server:
         print("http://127.0.0.1:8733", flush=True)
         server.serve_forever()

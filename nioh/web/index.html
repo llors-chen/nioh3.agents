@@ -6,6 +6,7 @@
 <title>仁王 3 · 问道</title>
 <link rel="stylesheet" href="/style.css">
 <script defer src="/app.js"></script>
+<script defer src="/profile.js"></script>
 <script defer src="/debug.js"></script>
 <script defer src="/gear.js"></script>
 <script defer src="/editor.js"></script>
@@ -13,7 +14,7 @@
 <body>
 <header>
   <div class="brand"><span>问</span> 仁王 3 <small>知识助手</small></div>
-  <nav><button id="chat" class="active">对话</button><button id="gearTab">配装</button><button id="graph">知识图谱</button><button id="debugTab">调试</button></nav>
+  <nav><button id="chat" class="active">对话</button><button id="gearTab">配装</button><button id="graph">知识图谱</button><button id="memoryTab">记忆</button><button id="debugTab">调试</button></nav>
   <button id="reset">＋ 新对话</button>
 </header>
 <main>
@@ -27,6 +28,20 @@
     <select id="debugTurn" aria-label="查看轮次"></select>
     <div id="debugBody" aria-live="polite"></div>
     <p class="debugFoot">仅保留服务启动后最近 60 轮的诊断，重启清空。耗时从服务端读取记忆到生成答案，不含浏览器传输和写库。长文本显示节选。</p>
+  </section>
+  <section id="profilePanel" hidden aria-labelledby="profileTitle">
+    <div class="debugTitle"><h2 id="profileTitle">长期记忆与习惯</h2><button id="closeProfile">返回对话</button></div>
+    <p>仅保存在本机 <code>data/profile.sqlite</code>；不发送给外部模型。对话记录独立保存，可分别删除。</p>
+    <div id="profileSummary" aria-live="polite">正在读取本机记忆…</div>
+    <div class="profileControls">
+      <label>默认风格
+        <select id="prefStyle" aria-label="默认风格"><option value="">自动</option><option>武士</option><option>忍者</option></select>
+      </label>
+      <label class="prefCheck"><input type="checkbox" id="prefAmulet"> 默认不带勾玉</label>
+      <button id="clearProfile">清除我的长期记忆</button>
+      <small id="profileState" role="status"></small>
+    </div>
+    <div id="profileBody"></div>
   </section>
   <section id="gear" hidden>
     <div class="gearTitle"><h2>配装与词条</h2><select id="style" aria-label="战斗风格"><option>武士</option><option>忍者</option></select></div>

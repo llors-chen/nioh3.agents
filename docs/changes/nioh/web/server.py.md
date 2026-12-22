@@ -1,5 +1,11 @@
 # `nioh/web/server.py` 变更记录
 
+## 版本 0.9.0 · 2026-12-23
+
+新增 `ProfileStore`（`data/profile.sqlite`）；GET `/api/profile`、POST `/api/profile`（set/clear）、POST `/api/feedback`；`/api/ask` 接受 `user`，先处理长记忆命令/无上次配装提示，向 chain 传偏好，完成后提取习惯、路由统计并保存；静态资源新增 `/profile.js`；启动时检查 `profile.sqlite` 及 journal 路径。
+
+验证方式为 `test_profile_feedback_api`、`test_memory_panel` 与全量测试。
+
 ## 版本 0.7.5 · 2026-12-22
 
 `/api/ask` 接受 `online`（默认 false）并校验必须为布尔值；仅在 `/api/ask` 传入 chain，`/api/search` 等其他接口不受影响。
