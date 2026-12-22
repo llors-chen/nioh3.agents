@@ -4,6 +4,7 @@ import math
 import re
 from collections import defaultdict
 
+from ..knowledge.catalog import PARTS
 from .skiplist import SkipList, intersect
 
 
@@ -31,7 +32,11 @@ class Index:
         self.names = set()
         for i, d in enumerate(docs):
             if "item" in d:
-                for name in {d["item"], d["attrs"].get("套装", "")} - {""}:
+                for name in {
+                    d["item"].replace(" ", ""),
+                    d["attrs"].get("套装", ""),
+                    d["attrs"].get("防具系列", ""),
+                } - {""}:
                     self.names.add(name)
                     self.lists["#" + name].append(i)
             text = " ".join([d["title"], d["section"], d["body"]])
@@ -39,6 +44,7 @@ class Index:
                 self.lists[term].append(i)
 
     def entities(self, question):
+        question = question.replace(" ", "")
         matches = [
             name
             for name in self.names
@@ -47,7 +53,7 @@ class Index:
         ]
         return sorted(
             (name for name in matches if not any(name != s and name in s for s in matches)),
-            key=question.index,
+            key=lambda n: (question.index(n), -len(n), n),
         )
 
     def search(self, question, source="all", required=(), limit=4):
@@ -59,6 +65,14 @@ class Index:
         if any(t not in self.lists for t in filters):
             return []
         base = [self.lists[t] for t in sorted(filters)]
+        if source in ("all", "catalog") and not required:
+            for slot in ("副武器", "主武器", "远程武器"):
+                if (
+                    slot in question
+                    and not self.entities(question)
+                    and not ("哪些" in question or "列表" in question)
+                ):
+                    return [d for d in self.docs if d["source"] == "rules" and d["section"] == slot]
         names = self.entities(question)
         if names and source != "local":
             rows = []
@@ -73,6 +87,23 @@ class Index:
                     group = d["group"]
                     rest = question.replace(name, "")
                     priority = len(group) if group in rest else 0
+                    if "members" in d:
+                        priority += (
+                            80 if not re.search(r"[二三四五六七八九2-9]\s*件", rest) else -15
+                        )
+                    if "uid" in d:
+                        priority -= 10
+                        if (
+                            group in PARTS
+                            and (group in rest or name == d["item"].replace(" ", ""))
+                            or group == "饰品"
+                            or ("部位" in rest or "散件" in rest or "位置" in rest)
+                        ):
+                            priority += 30
+                        if d["style"] in rest:
+                            priority += 4
+                    if "件效果" in question or "件套" in question:
+                        priority += 50 if any(k.endswith("件效果") for k in d["attrs"]) else 0
                     if group.startswith(("武士", "忍者")) and group[:2] in rest:
                         priority += 2
                     if group.startswith("忍") and "忍者" in rest:
@@ -101,6 +132,13 @@ class Index:
             if hits[i] < len(tokens) * 0.33:
                 continue
             d = self.docs[i]
+            if "affix" in d:
+                if any(w in question for w in ("词条", "部位", "饰品", "适用")):
+                    score += 20
+                else:
+                    score *= 0.4
+            if "uid" in d:
+                score *= 0.5
             if not all(
                 v.lower() in " ".join([d["title"], d["section"], d["body"]]).lower()
                 for v in required

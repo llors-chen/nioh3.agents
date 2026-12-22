@@ -32,7 +32,9 @@ def test_transport(reply, monkeypatch):
             return self
 
         def read(self, size):
-            return json.dumps({"choices": [{"message": {"content": reply}}]}).encode()
+            return json.dumps(
+                {"choices": [{"message": {"content": reply, "reasoning_content": "hidden"}}]}
+            ).encode()
 
         def close(self):
             pass
@@ -50,6 +52,9 @@ def test_transport(reply, monkeypatch):
     assert result == ("回答 [1]" if reply == "回答 [1]" else "")
     assert len(calls) == 1
     assert calls[0]["model"] == "deepseek-flash"
+    assert calls[0]["thinking"] == {"type": "enabled"}
+    assert calls[0]["reasoning_effort"] == "high"
+    assert "reasoning_content" not in str(calls)
     assert "私有" not in str(calls)
     assert "上个问题" in str(calls)
 
@@ -70,15 +75,29 @@ def test_config(tmp_path, monkeypatch):
         deepseek.DeepSeek.load()
 
 
-def test_sessions(monkeypatch):
-    clock = [0]
-    monkeypatch.setattr("nioh.retrieval.dialogue.time.monotonic", lambda: clock[0])
-    s = Sessions(2)
+def test_sessions(tmp_path):
+    path = tmp_path / "history.sqlite"
+    s = Sessions(2, path)
     token, h = s.read("")
     for i in range(4):
-        s.append(token, h, str(i), {"sources": [DOC], "answer": "示例"})
+        s.append(
+            token,
+            h,
+            str(i),
+            {
+                "sources": [DOC],
+                "answer": "示例",
+                "trace": ["hidden"],
+                "reasoning_content": "hidden",
+            },
+        )
         token, h = s.read(token)
     assert [t["question"] for t in h] == ["2", "3"]
     assert not s.read("another")[1]
-    clock[0] = 1900
-    assert not s.read(token)[1]
+    s.db.close()
+    s = Sessions(2, path)
+    assert len(s.history(token)) == 4 and len(s.read(token)[1]) == 2
+    assert "hidden" not in str(s.history(token))
+    s.clear(token)
+    assert not s.history(token)
+    s.db.close()

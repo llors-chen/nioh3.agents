@@ -10,6 +10,8 @@ from urllib.request import Request, urlopen
 from bs4 import BeautifulSoup
 
 from . import equipment, store
+from .catalog import build_catalog, fetch_catalog
+from .loadout import slot_rules
 
 SITE = "https://www.niohwiki.com/mediawiki/"
 PAGES = (
@@ -164,6 +166,8 @@ def build():
             raise RuntimeError(f"{title} 采集失败，未替换快照") from e
         time.sleep(1.2)
     docs.extend(local_docs(store.ROOT.parent))
+    docs.extend(build_catalog(fetch_catalog(), docs))
+    docs.extend(slot_rules())
     data = {"updated": datetime.now(UTC).isoformat(), "docs": docs}
     store.save(data)
     print(len(docs), "条资料已写入", store.SNAPSHOT)

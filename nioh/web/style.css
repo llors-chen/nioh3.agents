@@ -58,3 +58,38 @@ details p{background:var(--paper);padding:12px}
   #status{font-size:12px}
   #examples button{font-size:12px;padding:8px}
 }
+
+#memory,.gearTitle,#filter,.links{display:flex;align-items:center;gap:12px}
+#memory,.gearTitle{justify-content:space-between}
+#memory{margin-top:18px;font-size:14px}
+#threads{max-width:65%;background:#fffaf2;border:1px solid var(--line)}
+#forget,.on{color:var(--red)}
+#gear{margin:24px 0;background:#fffefa;border:1px solid var(--line);border-radius:16px;padding:20px}
+#gear h2{margin:0}
+#gear p,.off,.credit{font-size:14px;color:var(--faint)}
+#slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.slot{border:1px solid var(--line);border-radius:10px;padding:12px;font-size:14px}
+.slot select{display:block;margin-top:4px;width:100%}
+.slot strong{display:block;margin-top:6px}
+.slot p{margin:6px 0}
+.links{font-size:12px}
+#setInfo{padding:10px 0 16px;font-size:14px}
+.links{flex-wrap:wrap}
+.links button{padding:0;color:var(--red);text-decoration:underline}
+#sets{max-width:68%}
+#bonuses,.trace{background:#f6f3eb;border-radius:8px;padding:14px 18px;margin-top:14px;font-size:14px}
+.trace{font-size:13px;line-height:1.8;color:#66594c;border-left:3px solid #b06e55}
+#filter{border:1px solid var(--line);border-radius:8px;padding:6px}
+#filter button{color:var(--red)}
+#affixes{max-height:440px;overflow:auto}
+.affix{padding:10px 0;display:grid;grid-template-columns:1fr 36% 100px;gap:10px;border-top:1px solid var(--line);font-size:14px}
+.affix a{font-size:12px}
+@media(max-width:680px){
+  #slots{grid-template-columns:1fr}
+  #gear{padding:13px}
+  .affix{grid-template-columns:1fr 40%}
+  nav{gap:0}
+  nav button{padding:3px}
+  .brand{font-size:14px}
+  #welcome{padding-top:40px}
+}

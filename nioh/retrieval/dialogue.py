@@ -1,9 +1,9 @@
-"""Ephemeral per-tab context with bounded lifetime and capacity."""
+"""Durable local sessions. Persist whitelisted final fields only."""
 
+import json
 import re
 import secrets
-import time
-from collections import OrderedDict
+import sqlite3
 from threading import Lock
 
 from ..models.deepseek import PRIVATE
@@ -14,31 +14,57 @@ FOLLOW = re.compile(
 
 
 class Sessions:
-    def __init__(self, limit):
+    def __init__(self, limit, path=":memory:"):
         self.limit = limit
-        self.cache = OrderedDict()
         self.lock = Lock()
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.execute("PRAGMA secure_delete=ON")
+        self.db.execute("PRAGMA temp_store=MEMORY")
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS turns(id INTEGER PRIMARY KEY, token TEXT, data TEXT)"
+        )
+        self.db.execute("CREATE INDEX IF NOT EXISTS by_token ON turns(token,id)")
 
-    def read(self, token):
+    def read(self, token, question=""):
         with self.lock:
-            while self.cache and next(iter(self.cache.values()))[0] < time.monotonic() - 1800:
-                self.cache.popitem(last=False)
-            if token in self.cache:
-                return token, self.cache[token][1]
-            return secrets.token_urlsafe(24), []
+            rows = self.db.execute(
+                "SELECT data FROM turns WHERE token=? ORDER BY id DESC LIMIT ?", (token, self.limit)
+            ).fetchall()
+            if not rows:
+                return secrets.token_urlsafe(24), []
+            history = [json.loads(r[0]) for r in reversed(rows)]
+            if question and len(history) == self.limit and self.limit > 1:
+                # Reserve one context slot for an earlier matching topic.
+                older = self.db.execute(
+                    "SELECT data FROM turns WHERE token=? ORDER BY id DESC LIMIT -1 OFFSET ?",
+                    (token, self.limit),
+                )
+                for row in older:
+                    turn = json.loads(row[0])
+                    topic = turn["focus"].split("（")[0].strip()
+                    if len(topic) > 1 and topic in question:
+                        history = [turn, *history[1:]]
+                        break
+            return token, history
+
+    def history(self, token, preview=False):
+        with self.lock:
+            return [
+                json.loads(r[0])
+                for r in self.db.execute(
+                    "SELECT data FROM turns WHERE token=? ORDER BY id"
+                    + (" LIMIT 1" if preview else ""),
+                    (token,),
+                )
+            ]
 
     def clear(self, token):
-        with self.lock:
-            self.cache.pop(token, None)
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM turns WHERE token=?", (token,))
 
     def append(self, token, history, question, result):
         docs = result["sources"]
-        focus = ""
-        if docs:
-            first = docs[0]
-            focus = first.get("item") or first["section"] or first["title"]
-            if first.get("item"):
-                focus = first["section"]
+        focus = docs[0]["section"] or docs[0]["title"] if docs else ""
         public = (
             bool(docs)
             and all(d["source"] == "wiki" for d in docs)
@@ -49,14 +75,19 @@ class Sessions:
             "question": question,
             "answer": result["answer"],
             "focus": focus[:100],
+            "mode": result.get("mode", "资料摘答"),
             "public": bool(public),
             "local": any(d["source"] == "local" for d in docs),
+            "sources": [
+                {k: d.get(k, "") for k in ("section", "title", "url", "body", "wiki_url")}
+                for d in docs
+            ],
         }
-        with self.lock:
-            self.cache[token] = (time.monotonic(), (history + [turn])[-self.limit :])
-            self.cache.move_to_end(token)
-            if len(self.cache) > 100:
-                self.cache.popitem(last=False)
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO turns(token,data) VALUES(?,?)",
+                (token, json.dumps(turn, ensure_ascii=False)),
+            )
 
 
 def resolve(index, question, history):

@@ -1,6 +1,6 @@
 # `tests/retrieval/test_models.py`
 
-- **职责**　验证模拟认证请求、敏感信息过滤、网络异常、模板回退和会话过期
+- **职责**　模拟高强度请求，验证跨进程重开数据库、删除与推理内容隔离
 - **调用**　scripts/dev/run.ps1 test retrieval
 - **输入**　临时配置、伪造响应与时钟
 - **输出**　pytest 测试结果

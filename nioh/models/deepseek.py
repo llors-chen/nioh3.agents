@@ -22,7 +22,10 @@ class DeepSeek:
             raise ValueError("不支持的模型名称")
         self.history = cfg.get("history_turns", 6)
         self.timeout = cfg.get("timeout_seconds", 45)
-        self.max_tokens = cfg.get("max_tokens", 1200)
+        self.max_tokens = cfg.get("max_tokens", 4096)
+        self.effort = cfg.get("reasoning_effort", "high")
+        if self.effort not in ("low", "high", "max"):
+            raise ValueError("思考强度无效")
         for value, limit in [(self.history, 12), (self.timeout, 120), (self.max_tokens, 8192)]:
             if type(value) is not int or not 1 <= value <= limit:
                 raise ValueError("模型参数超出范围")
@@ -84,7 +87,8 @@ class DeepSeek:
                 "model": self.model,
                 "messages": messages,
                 "max_tokens": self.max_tokens,
-                "thinking": {"type": "disabled"},
+                "thinking": {"type": "enabled"},
+                "reasoning_effort": self.effort,
                 "stream": False,
             }
         ).encode()

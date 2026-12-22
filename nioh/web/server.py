@@ -4,6 +4,7 @@ from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 from ..knowledge import store
+from ..knowledge.loadout import Loadout
 from ..models.deepseek import DeepSeek
 from ..retrieval.chain import Assistant
 from ..retrieval.dialogue import Sessions
@@ -12,16 +13,17 @@ ASSETS = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
+    "/gear.js": ("gear.js", "text/javascript"),
     "/hills.svg": ("hills.svg", "image/svg+xml"),
 }
 
 
-def create(assistant, port=8733, reload_config=False):
-    sessions = Sessions(assistant.remote.history)
+def create(assistant, port=8733, reload_config=False, database=":memory:"):
+    sessions = Sessions(assistant.remote.history, database)
+    gear = Loadout(assistant.index.docs)
     config_lock = Lock()
 
     def refresh():
-        nonlocal sessions
         if not reload_config:
             return True
         with config_lock:
@@ -32,12 +34,13 @@ def create(assistant, port=8733, reload_config=False):
             if not assistant.remote.unchanged(provider):
                 assistant.remote = provider
                 assistant.stats.update(
+                    effort=provider.effort,
                     history_turns=provider.history,
                     model=provider.model
                     if provider.active
                     else ("Ollama" if assistant.model else ""),
                 )
-                sessions = Sessions(provider.history)
+                sessions.limit = provider.history
         return True
 
     class Handler(BaseHTTPRequestHandler):
@@ -74,6 +77,8 @@ def create(assistant, port=8733, reload_config=False):
             if not self.allowed():
                 return self.reply({}, 403)
             url = urlsplit(self.path)
+            if url.path == "/api/equipment":
+                return self.reply(gear.options())
             if url.path == "/api/status":
                 if not refresh():
                     return self.reply({"error": "配置无效"}, 503)
@@ -89,7 +94,14 @@ def create(assistant, port=8733, reload_config=False):
         def do_POST(self):
             if not self.allowed():
                 return self.reply({}, 403)
-            if self.path not in ("/api/ask", "/api/search", "/api/reset"):
+            if self.path not in (
+                "/api/ask",
+                "/api/search",
+                "/api/reset",
+                "/api/history",
+                "/api/loadout",
+                "/api/affixes",
+            ):
                 return self.reply({}, 404)
             if not refresh():
                 return self.reply({"error": "配置无效"}, 503)
@@ -103,6 +115,17 @@ def create(assistant, port=8733, reload_config=False):
                 token = params.get("session", "")
                 if not isinstance(token, str) or len(token) > 64:
                     raise ValueError
+                if self.path == "/api/history":
+                    return self.reply(sessions.history(token, params.get("preview") is True))
+                if self.path == "/api/loadout":
+                    return self.reply(gear.evaluate(params.get("style"), params.get("choices")))
+                if self.path == "/api/affixes":
+                    query, tag = params.get("query", ""), params.get("tag", "")
+                    if not isinstance(query, str) or not isinstance(tag, str) or len(query) > 100:
+                        raise ValueError
+                    if assistant.remote.sensitive(query):
+                        return self.reply({}, 422)
+                    return self.reply(gear.find(tag, query))
                 if self.path == "/api/reset":
                     sessions.clear(token)
                     return self.reply({"cleared": True})
@@ -112,7 +135,7 @@ def create(assistant, port=8733, reload_config=False):
                 if (
                     not isinstance(q, str)
                     or not 0 < len(q.strip()) <= 500
-                    or source not in ("all", "wiki", "local")
+                    or source not in ("all", "wiki", "local", "catalog")
                     or not isinstance(required, list)
                     or len(required) > 8
                     or not all(isinstance(s, str) and 0 < len(s) <= 60 for s in required)
@@ -125,8 +148,10 @@ def create(assistant, port=8733, reload_config=False):
             params = {"question": q.strip(), "source": source, "required": required}
             if self.path == "/api/search":
                 return self.reply(assistant.index.search(**params))
-            token, history = sessions.read(token)
+            token, history = sessions.read(token, q)
             result = assistant.chain.invoke({**params, "history": history})
+            if assistant.remote.sensitive(json.dumps(result, ensure_ascii=False)):
+                return self.reply({}, 422)
             sessions.append(token, history, q.strip(), result)
             self.reply({**result, "session": token})
 
@@ -138,6 +163,9 @@ if __name__ == "__main__":
         app = Assistant(store.load(), DeepSeek.load())
     except FileNotFoundError:
         raise SystemExit("请先运行 scripts/dev/run.ps1 sync")
-    with create(app, reload_config=True) as server:
+    db = store.checked("data/conversations.sqlite")
+    for suffix in ("-journal", "-wal", "-shm"):
+        store.checked("data/conversations.sqlite" + suffix)
+    with create(app, reload_config=True, database=db) as server:
         print("http://127.0.0.1:8733", flush=True)
         server.serve_forever()
