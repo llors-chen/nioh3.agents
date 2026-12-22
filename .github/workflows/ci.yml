@@ -1,0 +1,45 @@
+name: Test and deliver
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    env:
+      DOCS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.13"
+          enable-cache: false
+      - run: uv sync --locked --python ${{ matrix.python }}
+      - shell: pwsh
+        run: ./scripts/dev/run.ps1 check
+  deliver:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -B -m scripts.ci.package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nioh3-agents
+          path: dist/nioh3-agents.zip
+          if-no-files-found: error

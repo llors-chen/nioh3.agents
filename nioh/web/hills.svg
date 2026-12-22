@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 420">
+<defs>
+<linearGradient id="fog" x2="0" y2="1"><stop stop-color="#777e73"/><stop offset="1" stop-color="#f6f3eb"/></linearGradient>
+<filter id="ink"><feTurbulence baseFrequency=".021 .07" numOctaves="4" seed="11" result="grain"/><feDisplacementMap in="SourceGraphic" in2="grain" scale="23"/></filter>
+<path id="pine" d="M0 0l-1-31 -12 6 8-14 -5 3 7-17 -4 3 7-31 6 29 -4-2 9 20 -6-5 8 18 -12-10 1 31z"/>
+</defs>
+<circle cx="1390" cy="132" r="68" fill="#c2563d" opacity=".63"/>
+<g filter="url(#ink)" fill="url(#fog)">
+<path opacity=".29" d="M-30 65L85 120 155 105 275 214 353 195 485 260 733 335 951 297 1092 260 1260 142 1315 189 1433 160 1630 76V470H-30Z"/>
+<path opacity=".47" d="M-30 130L70 160 185 246 229 226 369 311 424 303 680 398 1111 347 1278 263 1356 285 1489 174 1630 139V470H-30Z"/>
+<path fill="#778077" opacity=".28" d="M-30 221L102 267 210 344 291 347 542 440H1030L1212 385 1330 328 1452 319 1630 216V470H-30Z"/>
+</g>
+<g fill="#5b685e" opacity=".5">
+<path d="M0 296L94 332 144 370 408 420H0ZM1200 420L1480 353 1600 266V420Z"/>
+<use href="#pine" transform="translate(25 316) scale(1.4)"/><use href="#pine" transform="translate(50 323) scale(.95)"/><use href="#pine" x="85" y="340"/><use href="#pine" x="1530" y="338"/><use href="#pine" transform="translate(1560 321) scale(1.6)"/><use href="#pine" x="1580" y="311"/>
+</g>
+<path fill="#444d48" d="M124 277q49 11 106 0l-8 12h-91zm14 25h79v6h-79zm8-14h8l-3 90h-10zm53 0h8l6 100h-10zm-26 1h8v15h-8z"/>
+</svg>

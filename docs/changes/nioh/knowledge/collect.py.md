@@ -1,0 +1,7 @@
+# `nioh/knowledge/collect.py` 变更记录
+
+## 版本 0.1.0 · 2026-12-22
+
+首次纳入项目。读取固定 Wiki 页面，按标题和正文分段，统计游戏目录及文件大小。
+
+验证方式为 scripts/dev/run.ps1 test knowledge。

@@ -1,0 +1,23 @@
+[project]
+name = "nioh3-agents"
+version = "0.1.0"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "langchain>=1.0,<2",
+    "beautifulsoup4>=4.12,<5",
+]
+
+[dependency-groups]
+dev = [
+    "playwright>=1.66.1",
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100

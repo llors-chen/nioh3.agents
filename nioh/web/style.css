@@ -1,0 +1,60 @@
+*{box-sizing:border-box}
+:root{--ink:#292d29;--red:#a53824;--faint:#736e63;--line:#d9d4c8;--paper:#f6f3eb}
+body{margin:0;background:var(--paper) url('/hills.svg') center bottom / 100% auto fixed no-repeat;color:var(--ink);font:16px/1.7 "Microsoft YaHei",sans-serif}
+button,input,textarea,select{font:inherit;color:inherit;border:0;background:transparent}
+button,select,summary{cursor:pointer}
+button:hover,a,summary:hover{color:var(--red)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--red)}
+header,.brand,nav,.tools,#examples,#lookup{display:flex;align-items:center}
+header{height:80px;padding:0 5%;border-bottom:1px solid var(--line);justify-content:space-between}
+.brand,h1,h2{font-family:"STSong","SimSun",serif;font-weight:bold}
+.brand{font-size:23px;gap:12px}
+.brand span{display:grid;place-items:center;background:var(--red);color:white;width:35px;height:35px;border-radius:6px;transform:rotate(-5deg)}
+.brand small{border-left:1px solid var(--line);padding-left:12px;font:14px sans-serif;letter-spacing:2px}
+nav{gap:26px;position:absolute;left:50%;transform:translateX(-50%)}
+nav button{height:80px;border-bottom:2px solid transparent;color:var(--faint)}
+nav .active{color:var(--red);border-color:currentColor;font-weight:bold}
+#reset,#examples button,#lookup{border:1px solid var(--line);padding:7px 15px;border-radius:24px;font-size:14px;background:#fffaf2b3}
+main{width:min(790px,92%);margin:auto;padding-bottom:46px}
+#welcome{text-align:center;padding:clamp(70px,15vh,175px) 0 32px}
+.eyebrow{font:13px Georgia,serif;letter-spacing:3px;color:var(--red)}
+h1{font-size:clamp(30px,4vw,48px);letter-spacing:3px;margin:10px 0}
+small,#status,#hint{color:var(--faint);font-size:14px}
+#ask,article,#network{background:#fffefa;border-radius:18px;box-shadow:0 12px 36px #53482c0c;border:1px solid var(--line);padding:20px 24px}
+#ask:focus-within{border-color:#b4816f}
+textarea{width:100%;resize:vertical;outline:none;font-size:17px}
+.tools{gap:12px;font-size:14px}
+select{padding:7px 8px;border-radius:7px;background:var(--paper)}
+input{min-width:0;flex:1;padding:6px}
+#send{background:var(--red);color:white;font-size:26px;line-height:1;width:42px;height:42px;border-radius:50%}
+#send:disabled{opacity:.5}
+#examples{justify-content:center;gap:9px;flex-wrap:wrap;margin:22px 0}
+#examples button:hover,#reset:hover{border-color:var(--red)}
+#note{display:block;margin:16px 0;text-align:center;font-size:12px}
+#history{overflow-wrap:anywhere}
+.me{background:#474d44;color:white;width:fit-content;max-width:88%;padding:10px 20px;border-radius:18px 18px 0 18px;margin:30px 0 16px auto}
+article,#network{margin:22px 0}
+article p{white-space:pre-line}
+article small{color:var(--red);letter-spacing:2px}
+details,.edge{font-size:14px;padding:9px 0;border-top:1px solid var(--line)}
+details p{background:var(--paper);padding:12px}
+.edge{display:grid;grid-template-columns:1fr 100px 1fr 116px;align-items:center;text-align:center;overflow-wrap:anywhere}
+.edge small{font-size:12px}
+#edges{margin-top:20px}
+#lookup button{color:var(--red)}
+[hidden]{display:none!important}
+@media(max-width:680px){
+  header{height:65px;padding:0 3%}
+  .brand{font-size:16px;gap:5px}
+  .brand small{display:none}
+  .brand span{width:26px;height:26px}
+  nav{gap:4px;position:static;transform:none;font-size:14px}
+  nav button{height:65px}
+  #reset{padding:6px;font-size:12px}
+  #ask,article,#network{padding:15px}
+  .tools{gap:4px;font-size:13px}
+  .edge{grid-template-columns:1fr 70px 1fr}
+  .edge a{grid-column:1/-1}
+  #status{font-size:12px}
+  #examples button{font-size:12px;padding:8px}
+}
