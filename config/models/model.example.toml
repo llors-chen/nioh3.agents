@@ -3,5 +3,6 @@
 mode = "auto"
 model = "deepseek-flash"
 timeout_seconds = 45
-max_tokens = 1200
+reasoning_effort = "high"
+max_tokens = 4096
 history_turns = 6

@@ -6,14 +6,31 @@
 <title>仁王 3 · 问道</title>
 <link rel="stylesheet" href="/style.css">
 <script defer src="/app.js"></script>
+<script defer src="/gear.js"></script>
 </head>
 <body>
 <header>
   <div class="brand"><span>问</span> 仁王 3 <small>知识助手</small></div>
-  <nav><button id="chat" class="active">对话</button><button id="graph">知识图谱</button></nav>
+  <nav><button id="chat" class="active">对话</button><button id="gearTab">配装</button><button id="graph">知识图谱</button></nav>
   <button id="reset">＋ 新对话</button>
 </header>
 <main>
+  <section id="memory">
+    <select id="threads" aria-label="历史对话"><option value="">历史对话</option></select>
+    <button id="forget" hidden>删除本次对话</button>
+  </section>
+  <section id="gear" hidden>
+    <div class="gearTitle"><h2>配装与词条</h2><select id="style" aria-label="战斗风格"><option>武士</option><option>忍者</option></select></div>
+    <p>每种风格独立配装。副武器只计套装件数。可为散件手动指定恩宠，实际可用性请以游戏为准。</p>
+    <label>套装图鉴　<select id="sets" aria-label="套装图鉴"></select></label>
+    <div id="setInfo"></div>
+    <div id="slots"></div>
+    <div id="bonuses" aria-live="polite"></div>
+    <h3>词条查询</h3>
+    <form id="filter"><select id="tag" aria-label="适用位置"></select><input id="keyword" maxlength="100" placeholder="输入词条关键词" aria-label="词条关键词"><button>查找</button></form>
+    <small id="count"></small><div id="affixes"></div>
+    <p class="credit">资料来自仁王中文 Wiki 与神烦～（3DM）整理的《仁王3词条装备库》v2.21。部位标签表示候选范围，不保证能在每件装备上出现。空白属性尚待核实。</p>
+  </section>
   <section id="welcome">
     <p class="eyebrow">NIOH Ⅲ　 /　 研 习 录</p>
     <h1>今日想了解什么？</h1>
@@ -31,7 +48,7 @@
       <textarea id="question" placeholder="询问招式、装备或本地游戏目录…" aria-label="问题" maxlength="500" rows="2" required></textarea>
       <div class="tools">
         <select id="source" aria-label="资料来源">
-          <option value="all">全部来源</option><option value="wiki">仁王 Wiki</option><option value="local">安装目录</option>
+          <option value="all">全部来源</option><option value="catalog">装备词条库</option><option value="wiki">仁王 Wiki</option><option value="local">安装目录</option>
         </select>
         <input id="required" maxlength="100" placeholder="必含词，空格分隔" aria-label="必含词">
         <button id="send" aria-label="发送问题">↑</button>

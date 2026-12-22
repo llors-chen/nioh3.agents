@@ -35,7 +35,7 @@ def effects(attrs):
     raw = attrs.get("固有词条", "")
     match = re.match(r"^(.{1,32}?)(?:[：:]\s*|\s+)(?=[2-9]\s*[：:])", raw)
     if match:
-        attrs["套装"] = match[1].strip()
+        attrs["套装"] = re.sub(r"（[^（）]+套装）$", "", match[1].strip())
         raw = attrs.pop("固有词条")[match.end() :]
         chunks = re.split(r"(?:^|\s)([2-9])\s*[：:]\s*", raw)
     elif "恩宠效果" in attrs:

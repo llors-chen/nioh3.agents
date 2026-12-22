@@ -60,6 +60,10 @@ def equipment_answer(question, docs):
     for i, d in enumerate(docs, 1):
         attrs = d["attrs"]
         wanted = selected.copy()
+        if "members" in d and not any(k.endswith("件效果") for k in wanted):
+            wanted = list(attrs)
+            if "组成" in question or "部件" in question or "哪些" in question:
+                wanted = ["已核对部件"]
         if "属性" in question and "属性" in attrs:
             wanted.append("属性")
         if "词条" in question:
@@ -76,6 +80,14 @@ def equipment_answer(question, docs):
 
 
 def extract(question, docs):
+    if docs[0]["source"] == "rules":
+        return docs[0]["body"] + " [1]"
+    if "affix" in docs[0]:
+        return "\n".join(
+            f"{d['affix']} · {d['attrs']['适用部位']} [{i}]"
+            for i, d in enumerate(docs, 1)
+            if "affix" in d
+        )
     if all("item" in d for d in docs):
         return equipment_answer(question, docs)
     keys = set(terms(keywords(question)))
@@ -111,6 +123,9 @@ class Assistant:
         self.remote = remote or DeepSeek()
         self.model = os.getenv("NIOH_OLLAMA_MODEL", "")
         self.stats = {
+            "affixes": sum("affix" in d for d in docs),
+            "pieces": sum("uid" in d for d in docs),
+            "effort": self.remote.effort,
             "updated": data["updated"],
             "passages": len(docs),
             "relations": len(self.graph.edges),
@@ -162,6 +177,24 @@ class Assistant:
                         text = answer
                 except (OSError, ValueError, KeyError):
                     mode = "模型不可用 · 资料摘答"
+        text = re.sub(
+            r"<think>.*?(?:</think>|$)", "", text, flags=re.IGNORECASE | re.DOTALL
+        ).strip()
+        if not text:
+            text = extract(q, docs) if docs else "资料不足"
+            mode = "资料摘答"
         if self.remote.sensitive(text):
             text = "回答可能包含敏感信息，已拦截。"
-        return {"answer": text, "mode": mode, "sources": docs}
+        trace = []
+        if q != original:
+            trace.append("追问主题 · " + q.removesuffix(original).strip())
+        if docs:
+            trace.append("匹配资料 · " + "、".join(d["section"] or d["title"] for d in docs))
+            if any(d["source"] == "catalog" for d in docs):
+                trace.append("按风格和装备位置核对 v2.21 目录，词条候选不代表实际持有")
+            if any("套装" in d.get("attrs", {}) for d in docs):
+                trace.append("套装效果按标注件数区分，具体激活状态请在配装页核对")
+        else:
+            trace.append("未找到足够资料")
+        trace.append("回答方式 · " + mode)
+        return {"answer": text, "mode": mode, "sources": docs, "trace": trace}
