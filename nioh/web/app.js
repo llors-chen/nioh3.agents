@@ -21,8 +21,9 @@ async function api(path, data) {
 function link(parent, item) {
   const guide = ['https://gamewith.jp/nioh3/540728','https://gamewith.jp/nioh3/540722','https://gamewith.jp/nioh3/544574'].includes(item.url)
   const catalog = item.url.startsWith('https://github.com/lylarcher/Nioh3EquipmentAffixEditor/blob/')
-  if (!guide && !catalog && !item.url.startsWith('https://www.niohwiki.com/mediawiki/')) return
-  const a = add(parent,'a',guide ? 'GameWith ↗' : catalog ? '词条库 v2.21 ↗' : '查看 Wiki 原文 ↗')
+  const web = item.source === 'web' && /^https?:\/\//.test(item.url || '')
+  if (!guide && !catalog && !web && !item.url.startsWith('https://www.niohwiki.com/mediawiki/')) return
+  const a = add(parent,'a',guide ? 'GameWith ↗' : catalog ? '词条库 v2.21 ↗' : web ? '网页原文 ↗' : '查看 Wiki 原文 ↗')
   a.href = item.url
   a.target = '_blank'
   a.rel = 'noopener noreferrer'
@@ -205,10 +206,11 @@ function renderTurn(result,r,question=r.question) {
   add(result,'small',r.mode)
   registerDiagnostic(result,question,r.debug)
   renderAnswer(result,r.answer)
-  if (r.trace) {
+  if (r.basis || r.trace) {
     const trace = add(result,'details','','trace')
     add(trace,'summary','回答依据')
-    for (const text of r.trace) add(trace,'div',text)
+    if (r.basis) add(trace,'pre',JSON.stringify(r.basis,null,2),'basis')
+    else for (const text of r.trace) add(trace,'div',text)
   }
   r.sources.forEach((s,i) => {
     const d = add(result,'details','')

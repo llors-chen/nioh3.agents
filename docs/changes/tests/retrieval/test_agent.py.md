@@ -1,5 +1,11 @@
 # `tests/retrieval/test_agent.py` 变更记录
 
+## 版本 0.7.4 · 2026-12-22
+
+新增 `test_intent_topic_and_web_inference`（关键词提取、联网结果模拟、关联词、本地证据回答）与 `test_web_intent_answer_integration`（未知配装目标走联网意图而非模型、步骤、trace、basis、context）；未识别配装目标旧用例模拟联网未命中，保留自由推理断言。
+
+验证方式为 `scripts/dev/run.ps1 test retrieval`（45 项通过）。
+
 ## 版本 0.7.3 · 2026-12-22
 
 为配装回复格式增加定向断言：固定五列表头、十个部位齐全、恩宠需求、主武器词条/加成、套装/恩宠/其他加成分节；恩宠用例断言恩宠需求在分部位表之前。仅更新既有用例，不新增测试文件。

@@ -119,6 +119,7 @@ details p{background:var(--paper);padding:12px}
 #graceInfo .on{font-weight:600}
 #bonuses,.trace{background:#f6f3eb;border-radius:8px;padding:14px 18px;margin-top:14px;font-size:14px}
 .trace{font-size:13px;line-height:1.8;color:#66594c;border-left:3px solid #b06e55}
+.trace pre{margin:8px 0 0;max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 Consolas,monospace;background:#fffdf8;border-radius:6px;padding:10px}
 #filter{border:1px solid var(--line);border-radius:8px;padding:6px}
 #filter button{color:var(--red)}
 #affixes{max-height:440px;overflow:auto}
