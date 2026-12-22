@@ -63,7 +63,18 @@ def test_import(width, monkeypatch):
             "url": "wiki",
         }
     ]
-    app = Assistant({"docs": list(build_catalog(tables, wiki)), "updated": "today"})
+    grace = {
+        "item": "示例天",
+        "section": "示例天",
+        "title": "测试",
+        "group": "恩宠（测试）",
+        "source": "wiki",
+        "url": "",
+        "edges": [],
+        "body": "武技伤害 +5.0%",
+        "attrs": {"2件效果": "武技伤害 +5.0%"},
+    }
+    app = Assistant({"docs": [grace, *build_catalog(tables, wiki)], "updated": "today"})
     monkeypatch.setattr(
         server,
         "recognize",
@@ -122,6 +133,15 @@ def test_import(width, monkeypatch):
             p.locator("#gearTab").click()
             p.locator("#bonuses").filter(has_text="精力　22").wait_for()
             assert "精力　42" not in p.locator("#bonuses").inner_text()
+            p.locator("#graceGuide").select_option("示例天")
+            p.locator("#graceInfo").filter(has_text="还差 2 件").wait_for()
+            p.get_by_label("主武器恩宠").select_option("示例天")
+            p.locator("#graceInfo").filter(has_text="还差 1 件").wait_for()
+            p.locator('select[aria-label="副武器"]').select_option("9")
+            p.get_by_label("副武器恩宠").select_option("示例天")
+            p.locator("#bonuses").filter(has_text="武技伤害　5.0%").wait_for()
+            assert "主武器、副武器" in p.locator("#bonuses").inner_text()
+            assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
             browser.close()
         finally:
             httpd.shutdown()

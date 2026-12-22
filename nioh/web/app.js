@@ -19,7 +19,7 @@ async function api(path, data) {
   return res.json()
 }
 function link(parent, item) {
-  const guide = ['https://gamewith.jp/nioh3/540728','https://gamewith.jp/nioh3/540722'].includes(item.url)
+  const guide = ['https://gamewith.jp/nioh3/540728','https://gamewith.jp/nioh3/540722','https://gamewith.jp/nioh3/544574'].includes(item.url)
   const catalog = item.url.startsWith('https://github.com/lylarcher/Nioh3EquipmentAffixEditor/blob/')
   if (!guide && !catalog && !item.url.startsWith('https://www.niohwiki.com/mediawiki/')) return
   const a = add(parent,'a',guide ? 'GameWith ↗' : catalog ? '词条库 v2.21 ↗' : '查看 Wiki 原文 ↗')

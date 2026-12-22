@@ -43,6 +43,26 @@ class Index:
             for term in set(terms(text)) | {"@" + d["source"]}:
                 self.lists[term].append(i)
 
+    def effects(self, phrases, source="all", required=()):
+        """Retrieve every exact supporting field, with no top-k cutoff before scoring."""
+        found = set()
+        for phrase in phrases:
+            keys = set(terms(phrase))
+            if source != "all":
+                keys.add("@" + source)
+            if not keys or not keys <= self.lists.keys():
+                continue
+            for i in intersect([self.lists[k] for k in sorted(keys)]):
+                doc = self.docs[i]
+                if doc["source"] not in ("wiki", "catalog"):
+                    continue
+                content = " ".join([doc["title"], doc["section"], doc["body"]])
+                if phrase in content and all(t in content for t in required):
+                    found.add(i)
+        return sorted(
+            (self.docs[i] for i in found), key=lambda d: (d["section"], d.get("uid", ""), d["body"])
+        )
+
     def entities(self, question):
         question = question.replace(" ", "")
         matches = [

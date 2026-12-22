@@ -110,7 +110,13 @@ details p{background:var(--paper);padding:12px}
 #setInfo{padding:10px 0 16px;font-size:14px}
 .links{flex-wrap:wrap}
 .links button{padding:0;color:var(--red);text-decoration:underline}
-#sets{max-width:68%}
+.collections{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:12px}
+.collections label{font-size:14px;font-weight:bold}
+.collections select{display:block;width:100%;margin-top:5px;font-weight:normal}
+#graceInfo:not(:empty){margin-top:12px;padding:12px 16px;border-radius:10px;background:#eff3ee;font-size:14px}
+#graceInfo .links{margin-top:6px}
+#graceInfo p{margin:6px 0}
+#graceInfo .on{font-weight:600}
 #bonuses,.trace{background:#f6f3eb;border-radius:8px;padding:14px 18px;margin-top:14px;font-size:14px}
 .trace{font-size:13px;line-height:1.8;color:#66594c;border-left:3px solid #b06e55}
 #filter{border:1px solid var(--line);border-radius:8px;padding:6px}

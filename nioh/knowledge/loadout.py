@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 
+from .bonuses import GUIDE, combined, discrepancy
 from .catalog import PARTS, RANGED, SLOTS
 from .rolls import (
     REDUCTION,
@@ -45,6 +46,7 @@ class Loadout:
         self.affixes = [d for d in docs if "affix" in d]
         self.rolls = RollBook(self.affixes)
         self.graces = []
+        self.grace_docs = {}
         for d in docs:
             if "item" not in d or d["source"] != "wiki":
                 continue
@@ -52,6 +54,7 @@ class Loadout:
             if d["group"].startswith("恩宠"):
                 name = d["item"]
                 self.graces.append(name)
+                self.grace_docs[name] = d
             if name:
                 for key, value in d["attrs"].items():
                     if key.endswith("件效果"):
@@ -63,7 +66,17 @@ class Loadout:
             "legacy": self.rolls.legacy_keys(self.items.values()),
             "slots": SLOTS,
             "unnamed": list(self.unnamed.values()),
-            "graces": sorted(set(self.graces)),
+            "graces": sorted(self.grace_docs),
+            "graceInfo": {
+                n: {
+                    "group": d["group"],
+                    "tiers": self.bonuses[n],
+                    "url": d["url"],
+                    "note": discrepancy(d),
+                    "guide": GUIDE if discrepancy(d) else "",
+                }
+                for n, d in self.grace_docs.items()
+            },
             "items": [
                 {
                     k: d[k]
@@ -139,7 +152,9 @@ class Loadout:
                 for r in rolls + fixed
             ):
                 reduction = 1
-            if grace and ("套装" in attrs or grace not in self.graces):
+            if not isinstance(grace, str) or (
+                grace and ("套装" in attrs or grace not in self.graces)
+            ):
                 raise ValueError
             name = attrs.get("套装") or grace
             if name:
@@ -149,6 +164,7 @@ class Loadout:
                     "slot": slot,
                     "item": d["item"],
                     "set": name,
+                    "grace": grace,
                     "active": slot != "副武器",
                     "rolls": rolls,
                     "fixed": fixed,
@@ -170,17 +186,26 @@ class Loadout:
                 {
                     "name": name,
                     "count": n,
+                    "slots": [e["slot"] for e in entries if e["set"] == name],
+                    "kind": "恩宠" if name in self.grace_docs else "固定套装",
                     "tiers": [
-                        {"pieces": m, "effect": levels[m], "active": n + reduction >= m}
+                        {
+                            "pieces": m,
+                            "effect": levels[m],
+                            "active": n + reduction >= m,
+                            "missing": max(0, m - n - reduction),
+                        }
                         for m in sorted(levels)
                     ],
                 }
             )
+        totals = summarize(entries)
         return {
             "entries": entries,
             "sets": sets,
             "reduction": reduction,
-            "totals": summarize(entries),
+            "totals": totals,
+            "combined": combined(totals, sets),
         }
 
 

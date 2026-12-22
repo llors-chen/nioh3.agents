@@ -30,7 +30,7 @@
   </section>
   <section id="gear" hidden>
     <div class="gearTitle"><h2>配装与词条</h2><select id="style" aria-label="战斗风格"><option>武士</option><option>忍者</option></select></div>
-    <p>选装备后自动带入固定词条。点「编辑词条」可用截图校正数值。副武器只计套装件数。</p>
+    <p>选装备后自动带入固定词条。点「编辑词条」可用截图校正数值。副武器可计入套装或恩宠件数。</p>
     <div class="gearActions"><button id="openImport">导入装备截图</button><small id="buildState">仅在本机识别</small></div>
     <dialog id="editor" aria-labelledby="editorTitle">
       <div class="gearTitle"><h2 id="editorTitle">录入装备词条</h2><button id="closeEditor" aria-label="关闭词条编辑">关闭</button></div>
@@ -56,7 +56,11 @@
       <div id="manual"></div>
       <div class="editorFoot"><small id="editError" role="alert"></small><button id="saveRolls">确认配装</button></div>
     </dialog>
-    <label>套装图鉴　<select id="sets" aria-label="套装图鉴"></select></label>
+    <div class="collections">
+      <label>固定套装<select id="sets" aria-label="套装图鉴"></select></label>
+      <label>恩宠图鉴<select id="graceGuide" aria-label="恩宠图鉴"></select></label>
+    </div>
+    <div id="graceInfo"></div>
     <div id="setInfo"></div>
     <div id="slots"></div>
     <div id="bonuses" aria-live="polite"></div>

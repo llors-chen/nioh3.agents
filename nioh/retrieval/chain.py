@@ -12,9 +12,10 @@ from ..knowledge.graph import Graph
 from ..knowledge.loadout import Loadout
 from ..knowledge.rolls import RollBook
 from ..models.deepseek import ANSWER_STYLE, PRIVATE, DeepSeek
-from .builds import objective, recommend
+from .builds import objective, recommend, wants_overview
 from .diagnostics import Run, previews, public_text
 from .dialogue import resolve
+from .evidence import named_graces, overview, retrieve_effects
 from .search import Index, keywords, terms
 
 PROMPT = ChatPromptTemplate.from_messages(
@@ -140,7 +141,6 @@ class Assistant:
         self.index = Index(docs)
         self.graph = Graph(docs)
         self.gear = Loadout(docs)
-        self.set_docs = [d for d in docs if "members" in d]
         self.rolls = RollBook(d for d in docs if "affix" in d)
         self.remote = remote or DeepSeek()
         self.model = os.getenv("NIOH_OLLAMA_MODEL", "")
@@ -196,7 +196,10 @@ class Assistant:
             source != "free"
             and history
             and history[-1].get("mode") == "配装试算"
-            and re.search("勾玉|换成武士|换成忍者", original)
+            and (
+                re.search("勾玉|换成武士|换成忍者|恩宠|周目", original)
+                or any(n in original for n in self.gear.graces)
+            )
             and not objective(original)
         ):
             topic = next(
@@ -253,11 +256,40 @@ class Assistant:
                 "完成" if docs else "未命中",
             )
         plan = ""
-        if target and source in ("all", "catalog") and not required:
+        if (
+            target
+            and (source == "wiki" or required)
+            and source in ("all", "catalog", "wiki")
+            and not match
+        ):
+            supporting = self.index.effects([target[0]], source, required)
+            if supporting:
+                docs = sorted(
+                    supporting, key=lambda d: ("item" not in d, "件效果" not in d["body"])
+                )[:4]
+            run.add(
+                "限定证据检索",
+                "Index.effects",
+                {"目标": target[0], "来源": source, "必含词": required},
+                {"返回": previews(docs), "说明": "保留指定来源和必含词，不跨库组装。"},
+            )
+        elif target and source in ("all", "catalog") and not required and not match:
             run.corrections = int(not docs)
             info = {"目标": target[0], "风格": target[1], "允许勾玉": target[2]}
             try:
-                trial = recommend(self.gear, self.set_docs, target, run)
+                ev = retrieve_effects(self.index, q, target, source, run)
+                listing = wants_overview(q)
+                requested = named_graces(q, self.gear.graces)
+                if ev.allow_grace and requested:
+                    ev.requested = requested
+                    restricted = bool(re.search("[二2]周目|将军的旅途", q))
+                    for name in requested:
+                        doc = self.gear.grace_docs[name]
+                        if restricted and "顿悟" in doc["group"]:
+                            continue
+                        if doc not in ev.graces:
+                            ev.graces.append(doc)
+                trial = None if listing else recommend(self.gear, ev, target, run)
                 if trial:
                     plan, docs, details = trial
                     run.add(
@@ -268,7 +300,11 @@ class Assistant:
                         "已复核",
                     )
                 else:
-                    run.add("配装复核", "recommend", info, "没有可验证的同名百分比加成", "未命中")
+                    plan, docs = overview(ev, target[0])
+                    if not listing:
+                        run.add("配装复核", "recommend", info, "没有满足条件的可验证组合", "未命中")
+                        if plan:
+                            plan = "未找到满足要求的可验证组合。以下是检出的相关效果。\n" + plan
             except (ValueError, KeyError, TypeError):
                 run.fallback = "配装未通过复核，撤销试算并保留原始检索结果"
                 run.add("配装复核", "recommend → Loadout.evaluate", info, run.fallback, "回退")
@@ -291,14 +327,15 @@ class Assistant:
                     "已修正" if docs else "未命中",
                 )
         free = not required and (
-            source == "free" or (not docs and source == "all" and not match and not run.fallback)
+            source == "free"
+            or (not docs and not target and source == "all" and not match and not run.fallback)
         )
         return run, q, docs, history, original, plan, free, source
 
     def answer(self, pair):
         run, q, docs, history, original, plan, free, source = pair
         remote = run.remote
-        mode = "配装试算" if plan else "资料摘答"
+        mode = ("配装试算" if "### 核心装备" in plan else "增伤依据") if plan else "资料摘答"
         reason = ""
         if plan:
             text = plan
@@ -309,14 +346,22 @@ class Assistant:
             if free and not remote.active and not self.model:
                 text += " 当前未启用生成模型。可在本机配置 DeepSeek，或直接查询装备名、套装和词条。"
             elif not free:
-                text += " 请核对来源、必含词或词条名称。"
+                target = objective(q)
+                if (
+                    target
+                    and source == "all"
+                    and not any(step["stage"] == "限定证据检索" for step in run.steps)
+                ):
+                    text += f" 未检出符合当前条件的{target[1]}「{target[0]}」组合。可以更换风格或放宽配装限制。"
+                else:
+                    text += " 请核对来源、必含词或词条名称。"
         private = bool(
             PRIVATE.search(q)
             or source == "local"
             or (history and history[-1]["local"] and (q != original or (free and source != "free")))
         )
         if plan:
-            reason = "已用本机目录试算，结果不外发"
+            reason = "使用本机装备证据，结果不外发"
         elif private:
             reason = "本机请求或私有上下文，禁止外发"
         elif not docs and not free:
