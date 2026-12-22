@@ -1,5 +1,16 @@
 # 项目变更日志
 
+## 版本 0.8.0 · 2026-12-23
+
+- 新增只读 **MCP（Model Context Protocol）服务** `nioh.mcp`：基于官方 `mcp` Python SDK 1.30.0，支持 **stdio**（默认）与本地 **Streamable HTTP**（`--http`，仅 127.0.0.1:8740，端点 `/mcp`）；`--offline` 可强制不加载 DeepSeek，`--data` 可指定本地快照。
+- 暴露 **10 个工具**：`search_knowledge`、`ask_nioh`、`recommend_build`、`find_affixes`、`lookup_equipment`、`lookup_set_or_grace`、`evaluate_loadout`、`match_affix_lines`、`recognize_screenshot`、`search_graph`；返回 JSON 文本与 structuredContent。截图 OCR 只接受 base64 PNG/JPEG/WEBP，不接受路径/URL；不写入配装/词条表/存档。
+- 暴露 **6 个固定资源**（`nioh://status`、`guide`、`sources`、`sets`、`graces`、`rules`）与 **1 个模板资源**（`nioh://equipment/{style}/{slot}`）；提供 **3 个提示词**（`answer_with_nioh`、`build_with_nioh`、`review_screenshot`）；服务端 instructions 说明本地优先、工具地图与数值边界。
+- 复用现有 Assistant 链与 Loadout/Index/Graph：`ask_nioh` 支持 `online`（默认 false，本地优先）、`source`、`required`；`recommend_build` 支持目标、风格、勾玉与恩宠约束，返回 `request` 与 `basis`。工具本身只读；默认不联网，联网只发关键词。
+- `scripts/dev/run.ps1` 新增 `mcp`、`mcp-http` 动作与 `test mcp` 模块；`pyproject.toml`/`uv.lock` 增加 `mcp>=1.0,<2` 及传递依赖；README、PLAN、CHANGELOG、逐文件文档和变更日志同步更新。
+- 本需求为新功能性需求：走独立分支 + PR + 完整检查（ruff、文档、全量测试、打包）。
+
+验证：新增 `tests/mcp` 8 项（服务层 5 + 协议/stdio/HTTP 3），官方 MCP 客户端完成 initialize、tools/list、tools/call、resources/list、resources/read、prompts/list、prompts/get；真实快照下 `recommend_build` 刺击 +21.2%、`search_knowledge`、真实 OCR（`ATTACK +10.2%`）通过；全量 90 项通过（见 PR）。
+
 ## 版本 0.7.5 · 2026-12-22
 
 - 修正 0.7.4 的默认联网行为：**默认本地优先，联网补充改为用户主动勾选**。未勾选“联网补充”时不发起任何联网请求；未识别配装目标先用问题关键词在本机资料中推断关联词与证据（如“九十九形态”从本地资料得到九十九化身/九十九武器），回答模式为“本地意图 · 相关证据”。本机意图推断约 0.02–0.04 秒（不含模型路由），不再固定等待联网约 5 秒。

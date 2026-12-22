@@ -1,5 +1,11 @@
 # `uv.lock` 变更记录
 
+## 版本 0.8.0 · 2026-12-23
+
+项目版本更新为 0.8.0，并锁定 `mcp` 1.30.0 及其传递依赖（attrs、cryptography、httpx-sse、jsonschema、pydantic-settings、pyjwt、sse-starlette、starlette、uvicorn 等）。
+
+验证方式为 `uv lock --check --offline` 与 `uv sync --locked`。
+
 ## 版本 0.7.5 · 2026-12-22
 
 更新项目锁定版本至 0.7.5，保持依赖版本不变。
