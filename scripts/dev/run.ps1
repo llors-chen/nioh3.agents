@@ -1,7 +1,7 @@
 param(
-    [ValidateSet("setup","sync","serve","test","check","package")]
+    [ValidateSet("setup","sync","serve","mcp","mcp-http","test","check","package")]
     [string]$Action = "serve",
-    [ValidateSet("knowledge","retrieval","web","all")]
+    [ValidateSet("knowledge","retrieval","web","mcp","all")]
     [string]$Module = "all"
 )
 $ErrorActionPreference = "Stop"
@@ -35,6 +35,8 @@ try {
     switch ($Action) {
         "sync" { Invoke-ProjectTool $python @("-m","nioh.knowledge.collect") }
         "serve" { Invoke-ProjectTool $python @("-m","nioh.web.server") }
+        "mcp" { Invoke-ProjectTool $python @("-m","nioh.mcp") }
+        "mcp-http" { Invoke-ProjectTool $python @("-m","nioh.mcp","--http","--port","8740") }
         "test" {
             $target = if ($Module -eq "all") { "tests" } else { "tests/$Module" }
             Invoke-ProjectTool $python @("-m","pytest","-q",$target)

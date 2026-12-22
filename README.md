@@ -31,6 +31,26 @@
 - 每轮至多一次意图路由、一次目标修正、一次生成请求。意图路由只发送问题与固定工具说明，超时或无效计划回退规则解析；生成超时、截断、空响应、引用缺失或编号越界时，丢弃不合格生成结果，返回可用资料或说明缺口。配装复核失败时撤销本轮候选。任何试算均不写入配装。
 - 诊断仅在服务端内存中保留全局最近 60 轮，按会话标识读取。重启、容量淘汰或主动删除后不再提供。浏览器当前页面可能仍保留已加载的结果。长期记忆不包含诊断。正文有长度上限，隐藏本机目录详情、原始响应、鉴权信息和模型内部推理。
 
+## MCP 服务（个人 Agent 加载）
+
+项目附带只读 MCP 服务，把知识检索、装备/词条/套装/恩宠查询、配装试算、十槽复核、知识图谱与截图 OCR 暴露给支持 MCP 的个人 Agent。HTTP 与 stdio 两种传输都可用；默认本地优先，联网默认关闭。
+
+```powershell
+# stdio（最通用）：个人 Agent 配置 command/args/cwd
+# command: E:\SteamLibrary\steamapps\common\Nioh3\_agents\.venv\Scripts\python.exe
+# args: ["-m", "nioh.mcp"]；cwd: _agents
+.\scripts\dev\run.ps1 mcp
+
+# Streamable HTTP：只监听 127.0.0.1:8740，端点 http://127.0.0.1:8740/mcp
+.\scripts\dev\run.ps1 mcp-http
+```
+
+- `--offline` 强制不加载 DeepSeek（`ask_nioh`/`recommend_build` 只用本机规则与证据）；`--data <路径>` 可指定本地知识快照（默认 `data/knowledge.json`）。
+- **10 个工具**：`search_knowledge`、`ask_nioh`、`recommend_build`、`find_affixes`、`lookup_equipment`、`lookup_set_or_grace`、`evaluate_loadout`、`match_affix_lines`、`recognize_screenshot`、`search_graph`。
+- **资源**：`nioh://status`、`nioh://guide`、`nioh://sources`、`nioh://sets`、`nioh://graces`、`nioh://rules`、`nioh://equipment/{style}/{slot}`。
+- **提示词**：`answer_with_nioh`、`build_with_nioh`、`review_screenshot`；加载后先读 `nioh://guide` 即可看到工具地图与用法。
+- **边界**：全部工具只读，不写配装/校正/存档/词条表；截图只接受 base64 的 PNG/JPEG/WEBP，不接受本地路径或 URL。`search_knowledge`、查询、复核、OCR、图谱工具不调用模型；`ask_nioh`/`recommend_build` 在已配置 DeepSeek 时可能用其做意图路由或自由回答（只发送问题与固定工具定义，不发送目录数据）。`online` 默认 false，仅显式 true 时才联网且只发送关键词。数值口径同网页：仅收录固定词条、固定套装与恩宠门槛，未计入随机词条、角色属性、武家与实战乘区。
+
 ## 运行
 
 需要 Python 3.11–3.13、uv、Git 和 PowerShell。浏览器自动化测试还需要本机 Chrome。仓库应放在游戏目录的直属子目录 `_agents` 中，采集命令会检查目录名。在仓库顶层运行以下命令。
@@ -98,6 +118,9 @@ Invoke-RestMethod http://127.0.0.1:8733/api/ask -Method Post -ContentType "appli
 .\scripts\dev\run.ps1 test knowledge
 .\scripts\dev\run.ps1 test retrieval
 .\scripts\dev\run.ps1 test web
+.\scripts\dev\run.ps1 test mcp
+.\scripts\dev\run.ps1 mcp
+.\scripts\dev\run.ps1 mcp-http
 .\scripts\dev\run.ps1 check
 .\scripts\dev\run.ps1 package
 ```

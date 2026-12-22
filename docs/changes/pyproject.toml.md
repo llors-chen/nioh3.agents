@@ -1,5 +1,11 @@
 # `pyproject.toml` 变更记录
 
+## 版本 0.8.0 · 2026-12-23
+
+项目版本更新为 0.8.0；新增运行依赖 `mcp>=1.0,<2`，用于 MCP 服务及其 Streamable HTTP 传输。
+
+验证方式为 `uv sync --locked` 与 `uv lock --check --offline`。
+
 ## 版本 0.7.5 · 2026-12-22
 
 项目版本更新为 0.7.5，依赖保持不变。
