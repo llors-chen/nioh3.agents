@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from bs4 import BeautifulSoup
 
-from . import store
+from . import equipment, store
 
 SITE = "https://www.niohwiki.com/mediawiki/"
 PAGES = (
@@ -35,6 +35,11 @@ def parse(page):
         tag.decompose()
     title = page["title"]
     url = SITE + "index.php?" + urlencode({"oldid": page["revid"]})
+    if title in equipment.PAGES:
+        records = list(equipment.equipment(soup, title, url))
+        if not records:
+            raise ValueError("装备表结构不符")
+        yield from records
     section = ""
     anchor = ""
     buf = []

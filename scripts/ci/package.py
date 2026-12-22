@@ -16,6 +16,7 @@ def build():
         "pyproject.toml",
         "uv.lock",
         ".gitignore",
+        "config/models/model.example.toml",
     ]
     for folder, allowed in [
         ("nioh", {".py", ".html", ".css", ".js", ".svg"}),

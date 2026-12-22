@@ -1,6 +1,7 @@
 """Check documentation for tracked and new project files, plus CI change coverage."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -17,6 +18,14 @@ def check():
     errors = []
     for name in sorted(files):
         path = Path(name)
+        if (
+            name.startswith("config/")
+            and name != "config/models/model.example.toml"
+            or path.suffix.lower() in {".key", ".pem", ".secret"}
+            or path.name.startswith(".env")
+            or re.search(rb"(?i)\bsk-[a-z0-9_-]{16,}", path.read_bytes())
+        ):
+            errors.append("检测到疑似凭据或私有配置，停止交付")
         if name.startswith("docs/") or name in {"README.md", "PLAN.md", "CHANGELOG.md"}:
             continue
         if name not in {
@@ -25,6 +34,7 @@ def check():
             "AGENTS.md",
             ".gitignore",
             "nioh/__init__.py",
+            "config/models/model.example.toml",
         } and (len(path.parts) < 3 or path.parts[0] not in {"nioh", "scripts", "tests", ".github"}):
             errors.append("检查目录层级或敏感文件 " + name)
         latest = f"docs/latest/{name}.md"

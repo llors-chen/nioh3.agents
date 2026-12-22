@@ -19,3 +19,14 @@ coverage.*
 *.pem
 *.key
 *.zip
+# Local credentials, including backup copies
+*.key.*
+*.secret
+*.secrets.*
+*.local.*
+*api_key*
+*apikey*
+credentials.*
+secrets/
+config/models/*
+!config/models/model.example.toml

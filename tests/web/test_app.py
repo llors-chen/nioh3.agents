@@ -21,7 +21,15 @@ def site(monkeypatch):
         "url": "",
         "edges": [["仁王3", "包含章节", "琢技"]],
     }
-    with create(Assistant({"docs": [sample], "updated": "2026-01-01"}), 0) as server:
+    item = {
+        **sample,
+        "section": "幻刃（刀）",
+        "item": "幻刃",
+        "group": "刀",
+        "body": "样例资料",
+        "attrs": {"崩解": "76", "接招": "31"},
+    }
+    with create(Assistant({"docs": [sample, item], "updated": "2026-01-01"}), 0) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -55,6 +63,31 @@ def test_api(site):
     assert err.value.code == 404
 
 
+def test_turns(site):
+    def ask(q, token="", path="ask"):
+        req = Request(
+            site + "/api/" + path,
+            data=json.dumps({"question": q, "session": token}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(req) as response:
+            return json.load(response)
+
+    first = ask("幻刃的崩解")
+    assert "76" in first["answer"]
+    assert "31" in ask("那接招呢", first["session"])["answer"]
+    assert "31" not in ask("那接招呢")["answer"]
+    ask("", first["session"], "reset")
+    assert "31" not in ask("那接招呢", first["session"])["answer"]
+    dummy = "sk-" + "z" * 24
+    with pytest.raises(HTTPError) as err:
+        ask(dummy)
+    assert err.value.code == 422 and dummy.encode() not in err.value.read()
+    with pytest.raises(HTTPError) as missing:
+        urlopen(site + "/config/models/deepseek.key")
+    assert missing.value.code == 404
+
+
 @pytest.mark.parametrize("width", [390, 1280])
 def test_chat(site, width):
     with sync_playwright() as p:
@@ -67,9 +100,21 @@ def test_chat(site, width):
         assert page.locator("details p").is_visible()
         assert "[1]" in page.locator("article").inner_text()
         page.get_by_role("button", name="知识图谱").click()
+        page.locator("#term").fill("仁王3")
+        page.locator("#term").press("Enter")
         page.locator(".edge button").last.click()
         assert page.locator("#term").input_value() == "琢技"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator("#reset").click()
+        for q, part in [("幻刃的崩解", "76"), ("那接招呢", "31")]:
+            page.locator("#question").fill(q)
+            page.locator("#question").press("Enter")
+            page.locator("article p").filter(has_text=part).first.wait_for()
+        page.locator("#reset").click()
+        dummy = "sk-" + "z" * 24
+        page.locator("#question").fill(dummy)
+        page.locator("#question").press("Enter")
+        assert dummy not in page.locator("#history").inner_text()
         page.locator("#reset").click()
         page.locator("#source").select_option("local")
         page.locator("#question").fill("琢技")
