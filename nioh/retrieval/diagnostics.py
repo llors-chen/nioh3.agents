@@ -120,6 +120,7 @@ class Run:
         self.context = {}
         self.memory = {}
         self.planning = {}
+        self.web = {}
 
     def clean(self, v):
         if isinstance(v, str):

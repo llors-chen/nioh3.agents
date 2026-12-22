@@ -116,9 +116,10 @@ class Sessions:
             "public": bool(public),
             "local": any(d["source"] == "local" for d in docs),
             "sources": [
-                {k: d.get(k, "") for k in ("section", "title", "url", "body", "wiki_url")}
+                {k: d.get(k, "") for k in ("source", "section", "title", "url", "body", "wiki_url")}
                 for d in docs
             ],
+            "basis": result.get("basis"),
         }
         with self.lock, self.db:
             cursor = self.db.execute(

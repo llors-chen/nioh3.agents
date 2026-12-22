@@ -588,6 +588,16 @@ def test_unknown_build_uses_model(agent, monkeypatch):
 
     monkeypatch.setattr(agent.remote, "route", route)
     monkeypatch.setattr(agent.remote, "generate", generate)
+    monkeypatch.setattr(
+        "nioh.retrieval.chain.infer_intent",
+        lambda q, index: {
+            "状态": "未命中",
+            "关键词": "背水",
+            "检索词": [],
+            "联网结果": [],
+            "关联词": [],
+        },
+    )
     r = agent.chain.invoke({"question": "给我一套背水伤害最高的配装"})
     assert seen == {"q": "给我一套背水伤害最高的配装", "docs": [], "allow_free": True}
     assert r["mode"] == "DeepSeek · 自由问答（无资料引用）"
@@ -672,6 +682,129 @@ def test_router_parse():
     assert parse_plan('{"tool":"free_answer","goal":"背水伤害"}')["goal"] == ""
     assert parse_plan("not json") is None
     assert "刺击伤害" in router_system_prompt() and "build_loadout" in router_system_prompt()
+
+
+def test_intent_topic_and_web_inference(monkeypatch):
+    from nioh.retrieval import intent
+    from nioh.retrieval.search import Index
+
+    assert intent.topic("我想要九十九伤害最大化 配装是什么？") == ("九十九伤害", "九十九")
+    assert intent.topic("是当前九十九形态下的伤害加成最大化") == ("九十九形态", "九十九")
+    docs = [
+        {
+            "source": "catalog",
+            "title": "词条",
+            "section": "九十九化身时造成的伤害增加 +4.9%（近战·0x1）",
+            "affix": "九十九化身时造成的伤害增加 +4.9%",
+            "attrs": {"适用部位": "近战", "类型": "造成伤害", "生效规则": "仅主武器"},
+            "body": "词条：九十九化身时造成的伤害增加 +4.9%。适用部位：近战。类型：造成伤害。生效规则：仅主武器",
+            "url": "",
+            "edges": [],
+        },
+        {
+            "source": "catalog",
+            "title": "套装",
+            "section": "神君再临（武士套装）",
+            "item": "神君再临",
+            "style": "武士",
+            "members": ["1"],
+            "attrs": {
+                "3件效果": "九十九化身时的耐久力 +8.2%",
+                "5件效果": "九十九化身时的属性伤害 +7.2%",
+            },
+            "body": "神君再临 3件效果：九十九化身时的耐久力 +8.2%。5件效果：九十九化身时的属性伤害 +7.2%。",
+            "url": "",
+            "wiki_url": "",
+            "edges": [],
+        },
+        {
+            "source": "wiki",
+            "title": "问答",
+            "section": "三代九十九武器",
+            "body": "答：九十九武器可以在气喘状态中直接发动；九十九化身与九十九武器相关。",
+            "attrs": {},
+            "url": "https://www.niohwiki.com/mediawiki/index.php?oldid=1",
+            "edges": [],
+        },
+    ]
+    monkeypatch.setattr(
+        intent,
+        "web_search",
+        lambda display, core: {
+            "检索词": ["仁王3 九十九"],
+            "结果": [
+                {
+                    "标题": "仁王3 九十九化身与九十九武器",
+                    "摘要": "九十九化身 九十九武器 变身",
+                    "链接": "https://example.com/a",
+                    "来源": "example.com",
+                }
+            ],
+        },
+    )
+    result = intent.infer("我想要九十九伤害最大化 配装是什么？", Index(docs))
+    assert result["状态"] == "完成"
+    assert result["关联词"] == ["九十九化身", "九十九武器"]
+    assert "九十九化身时造成的伤害增加 +4.9%" in result["答案"]
+    assert "**神君再临**（套装）" in result["答案"]
+    assert "5件 → 九十九化身时的属性伤害 +7.2%" in result["答案"]
+    assert "### 联网检索结果" in result["答案"]
+    assert any(doc["source"] == "web" for doc in result["文档"])
+
+
+def test_web_intent_answer_integration(agent, monkeypatch):
+    from nioh.retrieval import chain
+
+    web_doc = {
+        "source": "web",
+        "title": "联网检索 · example.com",
+        "section": "仁王3 九十九化身",
+        "body": "九十九形态对应九十九化身",
+        "url": "https://example.com/a",
+        "wiki_url": "",
+        "edges": [],
+    }
+    local_doc = {
+        "source": "catalog",
+        "title": "词条",
+        "section": "九十九化身时造成的伤害增加 +4.9%",
+        "body": "九十九化身时造成的伤害增加 +4.9%",
+        "attrs": {},
+        "url": "",
+        "edges": [],
+    }
+    monkeypatch.setattr(
+        chain,
+        "infer_intent",
+        lambda q, index: {
+            "状态": "完成",
+            "关键词": "九十九伤害",
+            "关联词": ["九十九化身", "九十九武器"],
+            "检索词": ["仁王3 九十九"],
+            "联网结果": [
+                {
+                    "标题": "仁王3 九十九化身",
+                    "摘要": "九十九形态对应九十九化身",
+                    "链接": "https://example.com/a",
+                    "来源": "example.com",
+                }
+            ],
+            "答案": "### 意图推断\n- 关键词 **九十九伤害** → 关联词：**九十九化身**、**九十九武器** [1]\n- 本地示例 [2]",
+            "文档": [web_doc, local_doc],
+        },
+    )
+    r = agent.chain.invoke({"question": "我想要九十九伤害最大化 配装是什么？"})
+    assert r["mode"] == "联网意图 · 相关证据"
+    assert "### 意图推断" in r["answer"] and "[1]" in r["answer"]
+    steps = {s["stage"]: s for s in r["debug"]["steps"]}
+    assert steps["联网检索"]["tool"] == "WebSearch" and steps["联网检索"]["state"] == "完成"
+    assert steps["意图推断"]["tool"] == "WebIntent"
+    assert "联网意图 · 九十九伤害 → 关联词 九十九化身、九十九武器" in " ".join(r["trace"])
+    basis = r["basis"]
+    assert basis["回答方式"] == "联网意图 · 相关证据"
+    assert basis["联网检索"]["关键词"] == "九十九伤害"
+    assert {e["类别"] for e in basis["证据"]} >= {"联网检索（外部）", "装备/词条目录"}
+    assert r["debug"]["context"]["联网检索"]["关键词"] == "九十九伤害"
 
 
 def test_read_context(tmp_path):

@@ -112,6 +112,7 @@ def test_chat(site, width):
             page.locator("article p").filter(has_text=part).first.wait_for()
         page.locator(".trace summary").last.click()
         assert "追问主题" in page.locator(".trace").last.inner_text()
+        assert '"回答方式"' in page.locator(".trace").last.inner_text()
         page.locator(".inspect").first.click()
         assert page.locator("#debugTurn").input_value() == "0"
         assert (
@@ -138,7 +139,9 @@ def test_chat(site, width):
         assert page.locator(".answer li strong").last.inner_text() == "接招"
         page.reload()
         page.locator("article p").filter(has_text="31").first.wait_for()
-        assert not page.locator(".trace").count()
+        assert page.locator(".trace").count() == 2
+        page.locator(".trace summary").last.click()
+        assert '"回答方式"' in page.locator(".trace").last.inner_text()
         page.locator("#debugTab").click()
         assert page.locator("#debugTurn option").count() == 2
         assert page.locator(".stage").count() >= 5

@@ -16,6 +16,7 @@ from .builds import build_intent, objective, recommend, wants_overview
 from .diagnostics import TOOL_DEFINITIONS, Run, previews, public_text
 from .dialogue import resolve
 from .evidence import named_graces, overview, retrieve_effects
+from .intent import infer as infer_intent
 from .routing import parse_plan, router_system_prompt, router_tool_lines
 from .search import Index, keywords, terms
 
@@ -36,6 +37,51 @@ PROMPT = ChatPromptTemplate.from_messages(
 def valid_refs(text, count):
     refs = re.findall(r"\[(\d+)\]", text)
     return bool(refs) == bool(count) and all(len(n) <= 3 and 1 <= int(n) <= count for n in refs)
+
+
+SOURCE_LABELS = {
+    "wiki": "Wiki",
+    "catalog": "装备/词条目录",
+    "rules": "本机规则",
+    "local": "本机资料",
+    "guide": "GameWith 参考",
+    "web": "联网检索（外部）",
+}
+
+
+def build_basis(mode, original, q, trace, docs, planning, web):
+    """Structured, human-readable JSON shown under 回答依据 and persisted with the turn."""
+    used = (planning or {}).get("used")
+    basis = {
+        "回答方式": mode,
+        "问题": original if q == original else {"原问题": original, "实际检索": q},
+        "意图路由": (
+            {"工具": used["tool"], "目标": used.get("goal", ""), "理由": used.get("reason", "")}
+            if used
+            else ("未采用" if (planning or {}).get("requested") else "未调用")
+        ),
+        "推导": trace,
+        "证据": [
+            {
+                "编号": i,
+                "标题": (d.get("section") or d.get("title") or "")[:120],
+                "类别": SOURCE_LABELS.get(d.get("source", ""), d.get("source", "")),
+                "来源": (d.get("title") or "")[:100],
+                "链接": d.get("url") or d.get("wiki_url") or "",
+                "摘要": (d.get("body") or "")[:160],
+            }
+            for i, d in enumerate(docs, 1)
+        ],
+        "限制": [
+            "引用编号对应来源列表；数值仅限已收录的固定词条、固定套装与恩宠门槛。",
+            "未模拟随机词条、角色能力需求或完整实战乘区；合计不能预测最终伤害。",
+            "联网检索结果仅用于推测词义，需以游戏内和本地资料为准。",
+            "本机目录、词条表与私有历史不发送给外部模型。",
+        ],
+    }
+    if web:
+        basis["联网检索"] = web
+    return basis
 
 
 def ollama(prompt, model):
@@ -334,7 +380,7 @@ class Assistant:
                 "知识检索",
                 "Index.search",
                 {"问题": q},
-                "未识别本地配装目标；不执行词条堆叠检索，转由模型基于问题推理（不发送本机资料）",
+                "未识别本地配装目标；不执行词条堆叠检索，先联网检索关键词推测意图，未命中再由模型基于问题推理（不发送本机资料）",
                 "跳过",
             )
         else:
@@ -417,6 +463,39 @@ class Assistant:
                     {"命中数": len(docs), "返回": previews(docs)},
                     "已修正" if docs else "未命中",
                 )
+        if missing_build and source == "all" and not required:
+            found = infer_intent(q, self.index)
+            run.web = {
+                "关键词": found.get("关键词", ""),
+                "关联词": found.get("关联词", []),
+                "检索词": found.get("检索词", []),
+                "联网结果": found.get("联网结果", []),
+            }
+            run.add(
+                "联网检索",
+                "WebSearch",
+                {"关键词": run.web["关键词"], "检索词": run.web["检索词"]},
+                {
+                    "状态": found.get("状态", ""),
+                    "结果": run.web["联网结果"][:5],
+                    "关联词": run.web["关联词"],
+                },
+                "完成" if found.get("状态") == "完成" else "未命中",
+            )
+            if found.get("答案"):
+                plan = found["答案"]
+                docs = found.get("文档", [])
+                run.add(
+                    "意图推断",
+                    "WebIntent",
+                    {"关键词": run.web["关键词"], "关联词": run.web["关联词"]},
+                    {
+                        "命中词": run.web["关联词"],
+                        "本地证据数": len(docs),
+                        "回答方式": "联网意图 · 相关证据",
+                    },
+                    "完成",
+                )
         free = not required and (
             source == "free"
             or (not docs and not target and source == "all" and not match and not run.fallback)
@@ -427,7 +506,15 @@ class Assistant:
         run, q, docs, history, original, plan, free, source = pair
         remote = run.remote
         build_miss = not plan and objective(q) is None and build_intent(q)
-        mode = ("配装试算" if "### 分部位配装" in plan else "增伤依据") if plan else "资料摘答"
+        if plan:
+            if "### 分部位配装" in plan:
+                mode = "配装试算"
+            elif "### 意图推断" in plan:
+                mode = "联网意图 · 相关证据"
+            else:
+                mode = "增伤依据"
+        else:
+            mode = "资料摘答"
         reason = ""
         if plan:
             text = plan
@@ -459,7 +546,11 @@ class Assistant:
             or (history and history[-1]["local"] and (q != original or (free and source != "free")))
         )
         if plan:
-            reason = "使用本机装备证据，结果不外发"
+            reason = (
+                "使用联网检索与本机资料整理，结果不外发"
+                if "### 意图推断" in plan
+                else "使用本机装备证据，结果不外发"
+            )
         elif private:
             reason = "本机请求或私有上下文，禁止外发"
         elif not docs and not free:
@@ -483,7 +574,11 @@ class Assistant:
         elif use_local:
             system_text = SYSTEM_EVIDENCE if docs else SYSTEM_FREE
         elif plan:
-            system_text = "本轮未调用生成模型：使用本机装备证据试算，结果不外发。"
+            system_text = (
+                "本轮未调用生成模型：联网检索与本地资料整理，结果不外发。"
+                if "### 意图推断" in plan
+                else "本轮未调用生成模型：使用本机装备证据试算，结果不外发。"
+            )
         elif any(d["source"] != "wiki" for d in docs):
             system_text = "本轮未调用生成模型：证据含本机资料、规则或词条表，禁止外发。"
         else:
@@ -582,6 +677,9 @@ class Assistant:
                 "生成预留": runtime,
             },
         }
+        if getattr(run, "web", None) and run.web.get("关键词"):
+            run.context["联网检索"] = run.web
+            run.context["预留缓冲"]["联网检索结果数"] = len(run.web.get("联网结果", []))
         route_note = reason or (
             "用户选择自由问答"
             if source == "free"
@@ -712,7 +810,15 @@ class Assistant:
                 "自由回答" if used["tool"] == "free_answer" else used["tool"]
             )
             trace.append(f"意图路由 · DeepSeek 选择 {used['tool']}（{label}）")
-        if docs:
+        if getattr(run, "web", None) and run.web.get("关键词"):
+            related = "、".join(run.web.get("关联词") or ["未识别"])
+            trace.append(f"联网意图 · {run.web['关键词']} → 关联词 {related}")
+        if "### 意图推断" in plan:
+            web_count = sum(1 for d in docs if d["source"] == "web")
+            trace.append(
+                f"匹配资料 · 联网检索 {web_count} 条 + 本地证据 {len(docs) - web_count} 条"
+            )
+        elif docs:
             trace.append("匹配资料 · " + "、".join(d["section"] or d["title"] for d in docs))
             if any(d["source"] == "catalog" for d in docs):
                 trace.append("按风格和装备位置核对 v2.21 目录，词条候选不代表实际持有")
@@ -723,12 +829,17 @@ class Assistant:
             if build_miss:
                 trace.append("未识别本地配装目标，改由模型基于问题推理（不发送本机资料）")
         if plan:
-            trace.append("本机证据检索与确定性试算；装备目录数据未发送给模型")
+            if "### 意图推断" in plan:
+                trace.append("联网检索仅用于推测词义；增伤与数值取自本机资料，联网结果未发送给模型")
+            else:
+                trace.append("本机证据检索与确定性试算；装备目录数据未发送给模型")
         trace.append("回答方式 · " + mode)
+        basis = build_basis(mode, original, q, trace, docs, planning, getattr(run, "web", None))
         return {
             "answer": text,
             "mode": mode,
             "sources": docs,
             "trace": trace,
+            "basis": basis,
             "debug": run.finish(mode),
         }
