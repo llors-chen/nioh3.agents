@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 
 from .catalog import PARTS, RANGED, SLOTS
+from .rolls import RollBook, allowed, canonical, item_tag, similarity, summarize
 
 STYLES = ("武士", "忍者")
 
@@ -10,6 +11,22 @@ STYLES = ("武士", "忍者")
 class Loadout:
     def __init__(self, docs):
         self.items = {d["uid"]: d for d in docs if "uid" in d}
+        self.unnamed = {}
+        for tag in ("近战", "饰品", *RANGED, *PARTS):
+            slots = {"近战": SLOTS[:2], "饰品": SLOTS[2:4]}.get(
+                tag, ("远程武器",) if tag in RANGED else (tag,)
+            )
+            uid = "manual-" + tag
+            self.unnamed[uid] = {
+                "uid": uid,
+                "style": "通用",
+                "group": tag,
+                "slots": slots,
+                "item": "未指定名称",
+                "attrs": {},
+                "url": "",
+                "wiki_url": "",
+            }
         self.sets = [
             {k: d[k] for k in ("item", "style", "members", "attrs", "url", "wiki_url")}
             for d in docs
@@ -17,6 +34,7 @@ class Loadout:
         ]
         self.bonuses = defaultdict(dict)
         self.affixes = [d for d in docs if "affix" in d]
+        self.rolls = RollBook(self.affixes)
         self.graces = []
         for d in docs:
             if "item" not in d or d["source"] != "wiki":
@@ -34,6 +52,7 @@ class Loadout:
         return {
             "sets": self.sets,
             "slots": SLOTS,
+            "unnamed": list(self.unnamed.values()),
             "graces": sorted(set(self.graces)),
             "items": [
                 {
@@ -48,10 +67,44 @@ class Loadout:
         rows = [
             d
             for d in self.affixes
-            if (not tag or tag in d["tags"] or (tag in RANGED and "远程" in d["tags"]))
-            and all(t in d["body"] for t in query.split())
+            if allowed(tag, d) and all(canonical(t) in canonical(d["body"]) for t in query.split())
         ]
+        if not rows and query.strip():
+            return [
+                {**self.rolls.records[r["key"]][0], "similarity": r["score"]}
+                for r in self.rolls.match(query, tag)["candidates"]
+            ]
         return sorted(rows, key=lambda d: (d["group"], d["affix"]))
+
+    def suggest(self, style, slot, uid, lines):
+        if (
+            style not in STYLES
+            or slot not in SLOTS
+            or not isinstance(lines, list)
+            or len(lines) > 60
+        ):
+            raise ValueError
+        if any(not isinstance(s, str) or len(s) > 128 for s in lines):
+            raise ValueError
+        options = [
+            d for d in self.items.values() if slot in d["slots"] and d["style"] in (style, "通用")
+        ]
+        item = self.items.get(str(uid)) or self.unnamed.get(str(uid))
+        if uid and (not item or slot not in item["slots"] or item["style"] not in (style, "通用")):
+            raise ValueError
+        names = []
+        for d in options:
+            name = canonical(d["item"])
+            score = max((similarity(name, canonical(line)) for line in lines), default=0)
+            if score >= 60:
+                names.append({"id": d["uid"], "item": d["item"], "score": score})
+        names.sort(key=lambda r: (-r["score"], -len(r["item"])))
+        tag = item_tag(item) if item else None
+        return {
+            "items": names[:5],
+            "options": self.rolls.choices(tag) if item else [],
+            "lines": [self.rolls.match(line, tag) for line in lines] if item else [],
+        }
 
     def evaluate(self, style, choices):
         if style not in STYLES or not isinstance(choices, dict) or not choices.keys() <= set(SLOTS):
@@ -62,12 +115,17 @@ class Loadout:
         for slot, choice in choices.items():
             if not isinstance(choice, dict):
                 raise TypeError
-            d = self.items.get(str(choice.get("id")))
+            uid = str(choice.get("id"))
+            d = self.items.get(uid) or self.unnamed.get(uid)
             grace = choice.get("grace", "")
             if not d or slot not in d["slots"] or d["style"] not in (style, "通用"):
                 raise ValueError
             attrs = d["attrs"]
-            if d["item"] == "八尺琼勾玉":
+            rolls = self.rolls.checked(d, choice.get("rolls", []))
+            if d["item"] == "八尺琼勾玉" or any(
+                r["verified"] and r["name"] == "组合效果的所需装备数" and r["value"] == "-1"
+                for r in rolls
+            ):
                 reduction = 1
             if grace and ("套装" in attrs or grace not in self.graces):
                 raise ValueError
@@ -80,6 +138,7 @@ class Loadout:
                     "item": d["item"],
                     "set": name,
                     "active": slot != "副武器",
+                    "rolls": rolls,
                     "effect": attrs.get("固有词条", "未标注")
                     if slot != "副武器"
                     else "不计武器词条",
@@ -98,7 +157,12 @@ class Loadout:
                     ],
                 }
             )
-        return {"entries": entries, "sets": sets, "reduction": reduction}
+        return {
+            "entries": entries,
+            "sets": sets,
+            "reduction": reduction,
+            "totals": summarize(entries),
+        }
 
 
 def slot_rules():

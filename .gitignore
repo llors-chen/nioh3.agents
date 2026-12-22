@@ -30,3 +30,12 @@ credentials.*
 secrets/
 config/models/*
 !config/models/model.example.toml
+# Private screenshots and save copies
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.sav
+*.bak
+*.bin
+*.dat
