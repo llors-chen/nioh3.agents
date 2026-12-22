@@ -228,3 +228,268 @@ def test_volatile_history(tmp_path):
     again = Sessions(2, path)
     assert not any("debug" in t for t in again.history(key))
     again.db.close()
+
+
+def with_graces(agent):
+    wiki = []
+    for name, effect in [
+        ("示例天", "忍术伤害 +7.0%"),
+        ("威力神", "忍术威力 +83"),
+        ("条件神", "忍术伤害（无伤） +50%"),
+    ]:
+        wiki.append(
+            {
+                "source": "wiki",
+                "title": "恩宠",
+                "section": name,
+                "group": "恩宠（将军的旅途）",
+                "item": name,
+                "attrs": {"3件效果": effect},
+                "body": "3件效果：" + effect,
+                "edges": [],
+                "url": "wiki",
+            }
+        )
+    return Assistant({"docs": agent.index.docs + wiki, "updated": "test"})
+
+
+def test_grace_retrieval(agent):
+    app = with_graces(agent)
+    r = app.chain.invoke({"question": QUESTION})
+    assert "20.5%" in r["answer"] and "示例天" in r["answer"]
+    assert "威力神" in r["answer"] and "83%" not in r["answer"]
+    assert any(
+        s["tool"] == "Index.effects" and s["output"]["恩宠"] == 3 for s in r["debug"]["steps"]
+    )
+    assert any(d.get("item") == "示例天" for d in r["sources"])
+    assert "示例天" not in app.chain.invoke({"question": QUESTION + "不要恩宠"})["answer"]
+    assert "示例天" not in app.chain.invoke({"question": QUESTION, "source": "catalog"})["answer"]
+    assert "示例天" not in app.chain.invoke({"question": QUESTION + "一周目"})["answer"]
+
+
+def test_grace_capacity(agent):
+    app = with_graces(agent)
+    result = app.gear.evaluate(
+        "忍者",
+        {
+            "主武器": {"id": "2", "grace": "示例天"},
+            "副武器": {"id": "3", "grace": "示例天"},
+            "饰品一": {"id": "8"},
+        },
+    )
+    group = result["sets"][0]
+    assert group["kind"] == "恩宠" and group["tiers"][0]["missing"] == 0
+    assert group["slots"] == ["主武器", "副武器"]
+    assert any(r["name"] == "忍术伤害" and r["sum"] == "10.3%" for r in result["combined"])
+    with pytest.raises(ValueError):
+        app.gear.evaluate("忍者", {"副武器": {"id": "0", "grace": "示例天"}})
+    result = app.gear.evaluate("忍者", {"主武器": {"id": "2", "grace": "示例天"}})
+    assert result["sets"][0]["tiers"][0]["missing"] == 2
+    assert result["combined"][0]["sum"] == "3.3%"
+
+
+def test_no_evidence_no_build(agent, monkeypatch):
+    monkeypatch.setattr(agent.index, "effects", lambda *args, **kwargs: [])
+    r = agent.chain.invoke({"question": QUESTION})
+    assert "13.5%" not in r["answer"] and "配装试算" != r["mode"]
+
+
+def test_retrieval_explains_indirect(agent):
+    app = with_graces(agent)
+    result = app.chain.invoke({"question": "有哪些忍术增伤效果？"})
+    assert all(term in result["answer"] for term in ["威力神", "示例天", "条件神", "忍术威力"])
+    assert "假刀" not in result["answer"]
+
+
+def test_related_ninjutsu_evidence(agent):
+    related = {
+        "source": "wiki",
+        "title": "套装",
+        "section": "幻套",
+        "group": "忍者套装",
+        "item": "幻套",
+        "style": "忍者",
+        "members": ["未列部件"],
+        "attrs": {
+            "2件效果": "忍具术伤害 +18.0%",
+            "3件效果": "幻术伤害 +10.0%",
+            "4件效果": "忍术槽增加量 +10.4%",
+            "5件效果": "属性攻击伤害 +10.0%",
+        },
+        "body": (
+            "2件效果：忍具术伤害 +18.0%。3件效果：幻术伤害 +10.0%。"
+            "4件效果：忍术槽增加量 +10.4%。5件效果：属性攻击伤害 +10.0%。"
+        ),
+        "edges": [],
+        "url": "wiki",
+        "wiki_url": "wiki",
+    }
+    app = Assistant({"docs": [*agent.index.docs, related], "updated": "test"})
+    answer = app.chain.invoke({"question": "忍术增伤效果有哪些"})["answer"]
+    direct, related_part = answer.split("### 相关效果")
+    assert "幻术伤害" not in direct and "属性攻击伤害" not in direct and "忍具术伤害" not in direct
+    assert "仅限忍具术" in related_part and "忍具术伤害 +18.0%" in related_part
+    assert "仅限幻术" in related_part and "幻术伤害 +10.0%" in related_part
+    assert "仅限属性攻击" in related_part and "属性攻击伤害 +10.0%" in related_part
+    assert "忍术槽增加量" not in answer
+    illusion = app.chain.invoke({"question": "幻术增伤效果有哪些"})
+    assert illusion["mode"] == "增伤依据"
+    assert "套装 · 幻套 3件 · 幻术伤害 +10.0%" in illusion["answer"]
+
+
+@pytest.mark.parametrize("q", ["忍术增伤效果有哪些", "忍术相关增伤怎么提高", "如何提升忍术伤害"])
+def test_effects_alias(agent, q):
+    d = {
+        "source": "wiki",
+        "section": "武家加成",
+        "title": "武家",
+        "url": "wiki",
+        "body": "1 服部 忍术伤害 7.5% 11.7%",
+        "edges": [],
+    }
+    app = Assistant({"docs": [*agent.index.docs, d], "updated": "test"})
+    r = app.chain.invoke({"question": q})
+    assert r["mode"] == "增伤依据" and "服部" in r["answer"] and "10.2%" in r["answer"]
+
+
+def test_named_and_order(agent):
+    app = with_graces(agent)
+    q = QUESTION + "，带威力神"
+    r = app.chain.invoke({"question": q})
+    assert "威力神" in r["answer"] and "83 点" in r["answer"]
+    reversed_app = Assistant({"docs": app.index.docs[::-1], "updated": "test"})
+    assert reversed_app.chain.invoke({"question": q})["answer"] == r["answer"]
+    assert "威力神" not in app.chain.invoke({"question": QUESTION + "，不要威力神"})["answer"]
+
+
+def test_named_grace_exclusion(agent):
+    from nioh.retrieval.evidence import named_graces
+
+    names = ["大山天", "巨力天", "威力神", "条件神", "示例天"]
+    assert named_graces("带巨力天，不要大山天", names) == ["巨力天"]
+    assert named_graces("带大山天，不要巨力天", names) == ["大山天"]
+    assert named_graces("带示例天和威力神", names) == ["示例天", "威力神"]
+    assert named_graces("不要示例天", names) == []
+    app = with_graces(agent)
+    extra = [
+        {
+            "source": "wiki",
+            "title": "恩宠",
+            "section": name,
+            "group": "恩宠（将军的旅途）",
+            "item": name,
+            "attrs": {tier: effect},
+            "body": tier + "：" + effect,
+            "edges": [],
+            "url": "wiki",
+        }
+        for name, tier, effect in [
+            ("大山天", "3件效果", "忍术伤害 +3.0%"),
+            ("巨力天", "7件效果", "忍术伤害 +7.0%"),
+        ]
+    ]
+    app = Assistant({"docs": [*app.index.docs, *extra], "updated": "test"})
+    # 不带勾玉时两个三件恩宠更划算；指定七件巨力天后必须给出含它的方案。
+    plain = app.chain.invoke({"question": QUESTION + "，不带勾玉"})["answer"]
+    assert "巨力天" not in plain and "23.5%" in plain
+    chosen = app.chain.invoke({"question": QUESTION + "，不带勾玉，带巨力天，不要大山天"})["answer"]
+    assert "巨力天" in chosen and "大山天" not in chosen and "20.5%" in chosen
+
+
+def test_multi_grace_order(agent):
+    app = with_graces(agent)
+    luck = {
+        "source": "wiki",
+        "title": "恩宠",
+        "section": "幸运神",
+        "group": "恩宠（将军的旅途）",
+        "item": "幸运神",
+        "attrs": {"2件效果": "幸运 +50"},
+        "body": "2件效果：幸运 +50",
+        "edges": [],
+        "url": "wiki",
+    }
+    app = Assistant({"docs": [*app.index.docs, luck], "updated": "test"})
+    q = QUESTION + "，带示例天和幸运神"
+    r = app.chain.invoke({"question": q})
+    assert r["mode"] == "配装试算" and "20.5%" in r["answer"]
+    assert "示例天" in r["answer"] and "幸运神" in r["answer"]
+    reversed_app = Assistant({"docs": app.index.docs[::-1], "updated": "test"})
+    assert reversed_app.chain.invoke({"question": q})["answer"] == r["answer"]
+    one = app.chain.invoke({"question": QUESTION + "，带幸运神"})["answer"]
+    assert "幸运神" in one and "威力神" in one and "83 点" in one
+
+
+def test_negation_forms(agent):
+    app = with_graces(agent)
+    for phrase in ("不要示例天", "别带示例天", "不想要示例天"):
+        answer = app.chain.invoke({"question": QUESTION + "，" + phrase})["answer"]
+        assert "示例天" not in answer, phrase
+    for phrase in ("不要勾玉", "别带勾玉", "不想要勾玉"):
+        answer = app.chain.invoke({"question": QUESTION + "，" + phrase})["answer"]
+        assert "八尺琼勾玉" not in answer, phrase
+    for phrase in ("不要恩宠", "别带恩宠", "不想要恩宠"):
+        answer = app.chain.invoke({"question": QUESTION + "，" + phrase})["answer"]
+        assert "示例天" not in answer and "威力神" not in answer, phrase
+    assert "八尺琼勾玉" in app.chain.invoke({"question": QUESTION + "，要不要勾玉"})["answer"]
+
+
+def test_illusion_and_power_goals(agent):
+    from nioh.retrieval.builds import objective
+
+    assert objective("幻术伤害最大化配装") == ("幻术伤害", "忍者", True)
+    assert objective("幻术增伤效果有哪些") == ("幻术伤害", "忍者", True)
+    assert objective("忍具增伤怎么提升") == ("忍具术伤害", "忍者", True)
+    assert objective("忍术威力最大化配装") == ("忍术威力", "忍者", True)
+    assert objective("忍术伤害怎么增加") == ("忍术伤害", "忍者", True)
+    assert objective("忍术伤害装备推荐") == ("忍术伤害", "忍者", True)
+    app = with_graces(agent)
+    power = app.chain.invoke({"question": "给我一套忍术威力最大化的配装"})
+    assert power["mode"] == "配装试算"
+    assert "忍术威力 **+83 点**" in power["answer"] and "威力神" in power["answer"]
+    assert "忍术伤害直接加成" not in power["answer"]
+    overview = app.chain.invoke({"question": "忍术威力怎么提升"})
+    assert overview["mode"] == "增伤依据"
+    assert "威力点数" in overview["answer"] and "威力神" in overview["answer"]
+
+
+def test_separate_groups(agent):
+    app = with_graces(agent)
+    choices = {
+        "主武器": {"id": "2", "grace": "示例天"},
+        "副武器": {"id": "3", "grace": "威力神"},
+        "饰品一": {"id": "8", "grace": "示例天"},
+        "远程武器": {"id": "manual-弓", "grace": "威力神"},
+    }
+    r = app.gear.evaluate("忍者", choices)
+    assert len(r["sets"]) == 2 and all(d["count"] == 2 for d in r["sets"])
+    assert {d["name"]: d["sum"] for d in r["combined"]} == {"忍术伤害": "10.3%", "忍术威力": "83"}
+
+
+def test_combined_guardrails():
+    from nioh.knowledge.bonuses import combined
+
+    groups = [
+        {
+            "name": "测试天",
+            "tiers": [
+                {"pieces": n, "effect": effect, "active": n < 7}
+                for n, effect in enumerate(
+                    [
+                        "体力 +230",
+                        "忍术伤害 +20%（无伤）",
+                        "忍术伤害吸取体力 B+",
+                        "忍术伤害 +9%",
+                        "忍术威力 +83",
+                        "忍术伤害 +70%",
+                    ],
+                    2,
+                )
+            ],
+        }
+    ]
+    assert {r["name"]: r["sum"] for r in combined([], groups)} == {
+        "体力": "230",
+        "忍术伤害": "9%",
+        "忍术威力": "83",
+    }
