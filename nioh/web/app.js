@@ -105,12 +105,13 @@ $('source').onchange=()=>{
   const free=$('source').value==='free'
   $('required').disabled=free
   $('required').placeholder=free?'不检索本地资料':'必含词，空格分隔'
+  $('online').disabled=$('source').value!=='all'
 }
 $('ask').onsubmit = async e => {
   e.preventDefault()
   const question = $('question').value.trim()
   if (!question || $('send').disabled) return
-  const data = {question, session, source: $('source').value, required: $('required').disabled ? [] : $('required').value.split(/\s+/).filter(Boolean)}
+  const data = {question, session, source: $('source').value, required: $('required').disabled ? [] : $('required').value.split(/\s+/).filter(Boolean), online: $('online').checked && $('source').value==='all'}
   if (secret.test(question) || secret.test($('required').value)) {
     $('question').value = $('required').value = ''
     add($('history'),'article',warning)

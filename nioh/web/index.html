@@ -89,6 +89,7 @@
           <option value="all">全部来源</option><option value="free">自由问答</option><option value="catalog">装备词条库</option><option value="wiki">仁王 Wiki</option><option value="local">安装目录</option>
         </select>
         <input id="required" maxlength="100" placeholder="必含词，空格分隔" aria-label="必含词">
+        <label class="online-toggle" title="默认本地优先。勾选后，仅在本地未识别配装目标时用问题关键词联网检索以推测词义；只发送关键词，不发送本机资料"><input type="checkbox" id="online"> 联网补充</label>
         <button id="send" aria-label="发送问题">↑</button>
       </div>
     </form>

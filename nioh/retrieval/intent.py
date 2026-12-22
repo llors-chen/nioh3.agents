@@ -28,6 +28,9 @@ FILLER = re.compile(
 )
 SUFFIX = re.compile(r"(?:伤害加成|伤害|加成|增伤|效果|词条|配装|搭配|流派|玩法|输出|能力|形态)$")
 WEIRD = re.compile(r"[\ufffd\u07c0-\u07ff\ue000-\uf8ff\u200b-\u200f]+")
+BAD = re.compile(
+    r"[与和的时在中为可是会等及或将后前下上也就都已未被把对从到让使能要不没]|状态|期间|结束|持续|相关|问答|答|三代|介绍|攻略"
+)
 _CACHE = {}
 
 
@@ -160,10 +163,9 @@ def _corpus(docs):
     parts = []
     for doc in docs:
         attrs = " ".join(str(value) for value in doc.get("attrs", {}).values())
-        parts.append(
-            " ".join([doc.get("title", ""), doc.get("section", ""), doc.get("body", ""), attrs])
-        )
-    return "".join(parts).replace(" ", "").replace("\n", "")
+        fields = [doc.get("title", ""), doc.get("section", ""), doc.get("body", ""), attrs]
+        parts.append("|".join("".join(str(field).split()) for field in fields if field))
+    return "|".join(parts)
 
 
 def _local_base(display, core, docs):
@@ -190,15 +192,44 @@ def _related_terms(display, base, web, local):
     for term, count in counts.most_common(80):
         if term == display:
             continue
-        if re.search(
-            r"[与和的时在中为可是会等及或将后前下上也就都已未被把对从到让使能要不没]|状态|期间|结束|持续",
-            term[len(base) :],
-        ):
+        if BAD.search(term[len(base) :]):
             continue
         if term in web_text:
             related.append((count, term))
     related.sort(reverse=True)
     return [term for _, term in related[:4]] or ([base] if base in local else [])
+
+
+def _local_related(display, base, local):
+    """Infer related terms from local corpus alone (no network)."""
+    counts = Counter()
+    for match in re.findall(re.escape(base) + r"[\u4e00-\u9fff]{0,4}", local):
+        for size in range(len(base) + 2, len(match) + 1):
+            prefix = match[:size]
+            if prefix == display or BAD.search(prefix[len(base) :]):
+                continue
+            counts[prefix] += 1
+    standalone = {
+        term: len(re.findall(re.escape(term) + r"(?![\u4e00-\u9fff])", local)) for term in counts
+    }
+    ranked = []
+    if len(re.findall(re.escape(base) + r"(?![\u4e00-\u9fff])", local)) >= 2:
+        ranked.append(base)
+    minimum = 2 if ranked else 1
+    candidates = sorted(
+        (
+            (standalone.get(term, 0), counts[term], term)
+            for term in counts
+            if len(term) <= len(base) + 2 and standalone.get(term, 0) >= minimum
+        ),
+        reverse=True,
+    )
+    for _, _, term in candidates:
+        if term != base and term not in ranked:
+            ranked.append(term)
+        if len(ranked) >= 4:
+            break
+    return ranked or ([base] if base in local else [])
 
 
 def _group_affixes(docs, terms):
@@ -232,12 +263,14 @@ def _affix_lines(groups, cite, limit=None):
     return lines
 
 
-def infer(question, index):
-    """Search web keywords, infer related terms and assemble a local evidence answer."""
+def infer(question, index, online=False):
+    """Local-first intent inference; web search is optional and only sends keywords."""
     display, core = topic(question)
     if not core or len(core) < 2:
         return {
             "状态": "未识别关键词",
+            "启用": online,
+            "在线": False,
             "关键词": display,
             "检索词": [],
             "联网结果": [],
@@ -247,43 +280,43 @@ def infer(question, index):
     if not base:
         return {
             "状态": "本地无关键词",
+            "启用": online,
+            "在线": False,
             "关键词": display,
             "检索词": [],
             "联网结果": [],
             "关联词": [],
         }
-    web = web_search(display, core)
-    if not web["结果"]:
-        return {
-            "状态": "未命中",
-            "关键词": display,
-            "检索词": web["检索词"],
-            "联网结果": [],
-            "关联词": [],
-        }
-    related = _related_terms(display, base, web, local)
+    web = web_search(display, core) if online else {"检索词": [], "结果": []}
+    online_hit = bool(web["结果"])
+    related = _related_terms(display, base, web, local) if online_hit else []
+    if not related:
+        related = _local_related(display, base, local)
     if not related:
         return {
             "状态": "未找到关联词",
             "关键词": display,
+            "启用": online,
+            "在线": False,
             "检索词": web["检索词"],
             "联网结果": web["结果"],
             "关联词": [],
         }
     cite = Citations()
     web_docs = []
-    for row in web["结果"]:
-        web_docs.append(
-            {
-                "source": "web",
-                "title": "联网检索 · " + row["来源"],
-                "section": row["标题"],
-                "body": row["摘要"],
-                "url": row["链接"],
-                "wiki_url": "",
-                "edges": [],
-            }
-        )
+    if online_hit:
+        for row in web["结果"]:
+            web_docs.append(
+                {
+                    "source": "web",
+                    "title": "联网检索 · " + row["来源"],
+                    "section": row["标题"],
+                    "body": row["摘要"],
+                    "url": row["链接"],
+                    "wiki_url": "",
+                    "edges": [],
+                }
+            )
     docs = []
     for term in related:
         for doc in index.effects([term], "all", ()):
@@ -314,10 +347,19 @@ def infer(question, index):
             if len(wiki) >= 2:
                 break
     cited_web = " ".join(cite(doc) for doc in web_docs[:3])
+    if online_hit:
+        source_note = "联网检索补充"
+        second = "- 联网结果仅用于推测词义；以下增伤与数值均取自本地已收录资料，需按实际装备核对。"
+    elif online:
+        source_note = "联网补充未命中，按本地资料推断"
+        second = "- 联网补充未命中；以下增伤与数值均取自本地已收录资料，需按实际装备核对。"
+    else:
+        source_note = "本地资料推断"
+        second = "- 未发起联网检索；以下增伤与数值均取自本地已收录资料，需按实际装备核对。"
     lines = [
         "### 意图推断",
-        f"- 关键词 **{display}**（联网检索）→ 关联词：{'、'.join(f'**{term}**' for term in related)} {cited_web}",
-        "- 联网结果用于推测词义；以下增伤与数值均取自本地已收录资料，需按实际装备核对。",
+        f"- 关键词 **{display}**（{source_note}）→ 关联词：{'、'.join(f'**{term}**' for term in related)} {cited_web}",
+        second,
     ]
     damage = groups.get("damage", {})
     other = groups.get("other", {})
@@ -354,13 +396,16 @@ def infer(question, index):
     lines.append(
         f"- 当前资料没有找到只靠固定词条、固定套装或恩宠直接百分比就能做十槽求和的『{display}』目标；建议按上述随机词条与恩宠方向收集，或改问已收录目标（刺击/忍术/幻术等）。"
     )
-    lines += ["### 联网检索结果（外部，仅用于理解词义）"]
-    for doc in web_docs:
-        lines.append(f"- {doc['section']}（{doc['title']}） {cite(doc)}")
+    if web_docs:
+        lines += ["### 联网检索结果（外部，仅用于理解词义）"]
+        for doc in web_docs:
+            lines.append(f"- {doc['section']}（{doc['title']}） {cite(doc)}")
     return {
         "状态": "完成",
         "关键词": display,
         "核心词": core,
+        "启用": online,
+        "在线": online_hit,
         "关联词": related,
         "检索词": web["检索词"],
         "联网结果": web["结果"],

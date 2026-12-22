@@ -1,5 +1,11 @@
 # `tests/retrieval/test_agent.py` 变更记录
 
+## 版本 0.7.5 · 2026-12-22
+
+新增 `test_intent_local_only_does_not_touch_network`（本地推断不调用联网）与 `test_local_intent_answer_without_network`（默认链路得到本地意图回答、联网步骤跳过）；联网集成用例显式传 `online: True`，旧未识别用例的模拟 `infer_intent` 接受 `online` 参数并返回离线状态。补充合成词条 `group` 字段以构造真实 `Assistant`。
+
+验证方式为 `tests/retrieval` 47 项通过。
+
 ## 版本 0.7.4 · 2026-12-22
 
 新增 `test_intent_topic_and_web_inference`（关键词提取、联网结果模拟、关联词、本地证据回答）与 `test_web_intent_answer_integration`（未知配装目标走联网意图而非模型、步骤、trace、basis、context）；未识别配装目标旧用例模拟联网未命中，保留自由推理断言。

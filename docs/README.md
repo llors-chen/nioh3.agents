@@ -7,8 +7,8 @@
 | [game-root/AGENTS.md](latest/game-root/AGENTS.md.md) | 维护游戏根目录唯一的规则文件，限定项目写入边界和两层日志要求。明确密钥不得进入对话、日志、文档或交付包，约束外部资料传输 | [变更](changes/game-root/AGENTS.md.md) |
 | [AGENTS.md](latest/AGENTS.md.md) | 明确装备优先级、静态来源边界、长期记忆、推理隐私规则，以及新功能走 PR、缺陷修复直接提交 main 并以定向回归验收的流程 | [变更](changes/AGENTS.md.md) |
 | [.gitignore](latest/.gitignore.md) | 排除截图、存档、私有配置、缓存与运行数据 | [变更](changes/.gitignore.md) |
-| [pyproject.toml](latest/pyproject.toml.md) | 声明 0.7.4 及本机识别、图片处理、简繁转换、检索与近似匹配依赖 | [变更](changes/pyproject.toml.md) |
-| [uv.lock](latest/uv.lock.md) | 锁定 0.7.4 的 OCR、图像、LangChain 与模糊检索依赖 | [变更](changes/uv.lock.md) |
+| [pyproject.toml](latest/pyproject.toml.md) | 声明 0.7.5 及本机识别、图片处理、简繁转换、检索与近似匹配依赖 | [变更](changes/pyproject.toml.md) |
+| [uv.lock](latest/uv.lock.md) | 锁定 0.7.5 的 OCR、图像、LangChain 与模糊检索依赖 | [变更](changes/uv.lock.md) |
 | [nioh/__init__.py](latest/nioh/__init__.py.md) | 在模块加载前关闭 LangChain 和 LangSmith 的环境追踪开关 | [变更](changes/nioh/__init__.py.md) |
 | [nioh/knowledge/collect.py](latest/nioh/knowledge/collect.py.md) | 合并 Wiki、静态装备与词条资料、十槽规则及目录元数据 | [变更](changes/nioh/knowledge/collect.py.md) |
 | [nioh/knowledge/store.py](latest/nioh/knowledge/store.py.md) | 校验相对路径，拒绝越界与链接，使用同目录临时文件替换快照 | [变更](changes/nioh/knowledge/store.py.md) |
@@ -17,12 +17,12 @@
 | [nioh/retrieval/search.py](latest/nioh/retrieval/search.py.md) | 通过跳表定位单件、套装和词条，按风格与部位排序；effects 全量召回目标短语证据，不做前四名截断 | [变更](changes/nioh/retrieval/search.py.md) |
 | [nioh/retrieval/evidence.py](latest/nioh/retrieval/evidence.py.md) | 按目标全量收集直接百分比与忍具术、幻术、属性攻击、威力、武家和条件等参考证据，解析多个指定恩宠与否定说法，生成带出处的增伤或威力依据 | [变更](changes/nioh/retrieval/evidence.py.md) |
 | [nioh/retrieval/routing.py](latest/nioh/retrieval/routing.py.md) | 定义模型意图路由的固定工具、系统提示词与计划校验；只发送问题与工具说明，无效计划回退规则解析 | [变更](changes/nioh/retrieval/routing.py.md) |
-| [nioh/retrieval/intent.py](latest/nioh/retrieval/intent.py.md) | 未识别配装目标时按关键词联网检索、提取本机关联词，并用本地词条表、套装、恩宠与 Wiki 整理“联网意图 · 相关证据”；只发送关键词 | [变更](changes/nioh/retrieval/intent.py.md) |
+| [nioh/retrieval/intent.py](latest/nioh/retrieval/intent.py.md) | 未识别配装目标时默认本地推断关联词并用本地词条表、套装、恩宠与 Wiki 整理“本地意图 · 相关证据”；仅 `online=True`（用户勾选）才补充联网，且只发送关键词 | [变更](changes/nioh/retrieval/intent.py.md) |
 | [nioh/retrieval/builds.py](latest/nioh/retrieval/builds.py.md) | 识别十七类直接百分比目标与忍术威力目标，只用检索证据联合试算并由配装器复核；按“恩宠需求→十部位配装（部位/装备/词条/恩宠/加成）→套装效果→恩宠效果→其他加成”固定格式输出 | [变更](changes/nioh/retrieval/builds.py.md) |
 | [nioh/retrieval/chain.py](latest/nioh/retrieval/chain.py.md) | 协调模型意图路由与规则兜底、证据检索、配装试算、未识别目标的联网意图推断与模型推理、上下文装配、结构化 `basis` 回答依据与引用校验 | [变更](changes/nioh/retrieval/chain.py.md) |
 | [nioh/retrieval/diagnostics.py](latest/nioh/retrieval/diagnostics.py.md) | 记录逐轮分层步骤、耗时、回退、意图路由与自修正边界，维护工具定义目录并输出上下文装配，过滤敏感信息和模型推理 | [变更](changes/nioh/retrieval/diagnostics.py.md) |
 | [nioh/web/server.py](latest/nioh/web/server.py.md) | 提供截图识别、文本候选、问答和配装接口，分别限制图片与 JSON 请求大小 | [变更](changes/nioh/web/server.py.md) |
-| [nioh/web/index.html](latest/nioh/web/index.html.md) | 提供对话、调试、固定套装与恩宠图鉴、十槽录入和截图导入界面 | [变更](changes/nioh/web/index.html.md) |
+| [nioh/web/index.html](latest/nioh/web/index.html.md) | 提供对话、调试、固定套装与恩宠图鉴、十槽录入和截图导入界面；问答工具条含默认关闭的“联网补充”复选框 | [变更](changes/nioh/web/index.html.md) |
 | [nioh/web/app.js](latest/nioh/web/app.js.md) | 实现历史恢复与删除、JSON 回答依据与证据展示、模型状态、调试入口和来源链接（含联网原文） | [变更](changes/nioh/web/app.js.md) |
 | [nioh/web/debug.js](latest/nioh/web/debug.js.md) | 展示逐轮诊断的层级、耗时、工具输入输出、上下文装配（系统提示词/工具定义/历史检索/预留缓冲）、回退和自修正边界 | [变更](changes/nioh/web/debug.js.md) |
 | [nioh/web/style.css](latest/nioh/web/style.css.md) | 适配桌面和手机的对话、调试双栏、恩宠图鉴、词条录入弹窗与数值编辑 | [变更](changes/nioh/web/style.css.md) |
@@ -32,7 +32,7 @@
 | [scripts/ci/package.py](latest/scripts/ci/package.py.md) | 按目录和扩展名选择源码、测试、配置与文档形成交付包。模型目录仅打包公开模板，排除本机密钥和私有配置 | [变更](changes/scripts/ci/package.py.md) |
 | [tests/knowledge/test_sources.py](latest/tests/knowledge/test_sources.py.md) | 验证路径边界、硬链接、目录扫描、解析、图谱及失败时保留快照 | [变更](changes/tests/knowledge/test_sources.py.md) |
 | [tests/knowledge/test_fixed.py](latest/tests/knowledge/test_fixed.py.md) | 验证固定词条锁定、校正替换、旧记录转换和非法校正拦截 | [变更](changes/tests/knowledge/test_fixed.py.md) |
-| [tests/retrieval/test_agent.py](latest/tests/retrieval/test_agent.py.md) | 验证配装证据、恩宠计件与联合占槽、刺击/追击目标、联网意图推断与未识别目标模型推理、历史预留信息、过滤边界、模型回退、结构化回答依据与诊断隔离 | [变更](changes/tests/retrieval/test_agent.py.md) |
+| [tests/retrieval/test_agent.py](latest/tests/retrieval/test_agent.py.md) | 验证配装证据、恩宠计件与联合占槽、刺击/追击目标、默认本地意图推断、可选联网意图推断、未识别目标模型推理、历史预留信息、过滤边界、模型回退、结构化回答依据与诊断隔离 | [变更](changes/tests/retrieval/test_agent.py.md) |
 | [tests/retrieval/test_chain.py](latest/tests/retrieval/test_chain.py.md) | 对照集合验证跳表求交，检查筛选、无结果、模拟生成与失败回退 | [变更](changes/tests/retrieval/test_chain.py.md) |
 | [tests/web/test_app.py](latest/tests/web/test_app.py.md) | 覆盖浏览器刷新恢复、JSON 回答依据、删除会话、十槽界面、风格切换与调试页上下文装配 | [变更](changes/tests/web/test_app.py.md) |
 | [.github/workflows/ci.yml](latest/.github/workflows/ci.yml.md) | PR 与手动运行执行 Python 3.11 全量检查；主分支推送只打包上传源码包，不强制全量测试 | [变更](changes/.github/workflows/ci.yml.md) |

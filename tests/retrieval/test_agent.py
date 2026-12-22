@@ -590,8 +590,10 @@ def test_unknown_build_uses_model(agent, monkeypatch):
     monkeypatch.setattr(agent.remote, "generate", generate)
     monkeypatch.setattr(
         "nioh.retrieval.chain.infer_intent",
-        lambda q, index: {
+        lambda q, index, online=False: {
             "状态": "未命中",
+            "启用": online,
+            "在线": False,
             "关键词": "背水",
             "检索词": [],
             "联网结果": [],
@@ -696,6 +698,7 @@ def test_intent_topic_and_web_inference(monkeypatch):
             "title": "词条",
             "section": "九十九化身时造成的伤害增加 +4.9%（近战·0x1）",
             "affix": "九十九化身时造成的伤害增加 +4.9%",
+            "group": "测试",
             "attrs": {"适用部位": "近战", "类型": "造成伤害", "生效规则": "仅主武器"},
             "body": "词条：九十九化身时造成的伤害增加 +4.9%。适用部位：近战。类型：造成伤害。生效规则：仅主武器",
             "url": "",
@@ -742,14 +745,54 @@ def test_intent_topic_and_web_inference(monkeypatch):
             ],
         },
     )
-    result = intent.infer("我想要九十九伤害最大化 配装是什么？", Index(docs))
+    result = intent.infer("我想要九十九伤害最大化 配装是什么？", Index(docs), online=True)
     assert result["状态"] == "完成"
-    assert result["关联词"] == ["九十九化身", "九十九武器"]
+    assert result["在线"] is True
+    assert set(result["关联词"]) == {"九十九化身", "九十九武器"}
     assert "九十九化身时造成的伤害增加 +4.9%" in result["答案"]
     assert "**神君再临**（套装）" in result["答案"]
     assert "5件 → 九十九化身时的属性伤害 +7.2%" in result["答案"]
     assert "### 联网检索结果" in result["答案"]
     assert any(doc["source"] == "web" for doc in result["文档"])
+
+
+def test_intent_local_only_does_not_touch_network(monkeypatch):
+    from nioh.retrieval import intent
+    from nioh.retrieval.search import Index
+
+    docs = [
+        {
+            "source": "catalog",
+            "title": "词条",
+            "section": "九十九化身时造成的伤害增加 +4.9%（近战·0x1）",
+            "affix": "九十九化身时造成的伤害增加 +4.9%",
+            "group": "测试",
+            "attrs": {"适用部位": "近战", "类型": "造成伤害", "生效规则": "仅主武器"},
+            "body": "词条：九十九化身时造成的伤害增加 +4.9%。适用部位：近战。类型：造成伤害。生效规则：仅主武器",
+            "url": "",
+            "edges": [],
+        },
+        {
+            "source": "wiki",
+            "title": "问答",
+            "section": "三代九十九武器",
+            "body": "答：本问答提及九十九化身、九十九武器。",
+            "attrs": {},
+            "url": "https://www.niohwiki.com/mediawiki/index.php?oldid=1",
+            "edges": [],
+        },
+    ]
+
+    def boom(*args, **kwargs):
+        raise AssertionError("local-first must not call web_search")
+
+    monkeypatch.setattr(intent, "web_search", boom)
+    result = intent.infer("我想要九十九伤害最大化 配装是什么？", Index(docs))
+    assert result["状态"] == "完成" and result["在线"] is False and result["启用"] is False
+    assert set(result["关联词"]) == {"九十九化身", "九十九武器"}
+    assert "（本地资料推断）" in result["答案"]
+    assert "未发起联网检索" in result["答案"] and "联网检索结果" not in result["答案"]
+    assert all(doc["source"] != "web" for doc in result["文档"])
 
 
 def test_web_intent_answer_integration(agent, monkeypatch):
@@ -776,8 +819,10 @@ def test_web_intent_answer_integration(agent, monkeypatch):
     monkeypatch.setattr(
         chain,
         "infer_intent",
-        lambda q, index: {
+        lambda q, index, online=False: {
             "状态": "完成",
+            "启用": online,
+            "在线": True,
             "关键词": "九十九伤害",
             "关联词": ["九十九化身", "九十九武器"],
             "检索词": ["仁王3 九十九"],
@@ -793,7 +838,7 @@ def test_web_intent_answer_integration(agent, monkeypatch):
             "文档": [web_doc, local_doc],
         },
     )
-    r = agent.chain.invoke({"question": "我想要九十九伤害最大化 配装是什么？"})
+    r = agent.chain.invoke({"question": "我想要九十九伤害最大化 配装是什么？", "online": True})
     assert r["mode"] == "联网意图 · 相关证据"
     assert "### 意图推断" in r["answer"] and "[1]" in r["answer"]
     steps = {s["stage"]: s for s in r["debug"]["steps"]}
@@ -805,6 +850,48 @@ def test_web_intent_answer_integration(agent, monkeypatch):
     assert basis["联网检索"]["关键词"] == "九十九伤害"
     assert {e["类别"] for e in basis["证据"]} >= {"联网检索（外部）", "装备/词条目录"}
     assert r["debug"]["context"]["联网检索"]["关键词"] == "九十九伤害"
+
+
+def test_local_intent_answer_without_network(monkeypatch):
+    from nioh.retrieval import intent
+    from nioh.retrieval.chain import Assistant
+
+    docs = [
+        {
+            "source": "catalog",
+            "title": "词条",
+            "section": "九十九化身时造成的伤害增加 +4.9%（近战·0x1）",
+            "affix": "九十九化身时造成的伤害增加 +4.9%",
+            "group": "测试",
+            "attrs": {"适用部位": "近战", "类型": "造成伤害", "生效规则": "仅主武器"},
+            "body": "词条：九十九化身时造成的伤害增加 +4.9%。适用部位：近战。类型：造成伤害。生效规则：仅主武器",
+            "url": "",
+            "edges": [],
+        },
+        {
+            "source": "wiki",
+            "title": "问答",
+            "section": "三代九十九武器",
+            "body": "答：本问答提及九十九化身、九十九武器。",
+            "attrs": {},
+            "url": "https://www.niohwiki.com/mediawiki/index.php?oldid=1",
+            "edges": [],
+        },
+    ]
+
+    def boom(*args, **kwargs):
+        raise AssertionError("default local-first path must not call web_search")
+
+    monkeypatch.setattr(intent, "web_search", boom)
+    app = Assistant({"docs": docs, "updated": "test"})
+    r = app.chain.invoke({"question": "我想要九十九伤害最大化 配装是什么？"})
+    assert r["mode"] == "本地意图 · 相关证据"
+    assert "（本地资料推断）" in r["answer"] and "联网检索结果" not in r["answer"]
+    steps = {s["stage"]: s for s in r["debug"]["steps"]}
+    assert steps["联网检索"]["state"] == "跳过"
+    assert steps["意图推断"]["tool"] == "WebIntent"
+    assert r["basis"]["联网检索"]["启用"] is False and r["basis"]["联网检索"]["在线"] is False
+    assert "未发起联网请求" in " ".join(r["trace"])
 
 
 def test_read_context(tmp_path):

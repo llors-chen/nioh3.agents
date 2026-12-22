@@ -75,7 +75,7 @@ def build_basis(mode, original, q, trace, docs, planning, web):
         "限制": [
             "引用编号对应来源列表；数值仅限已收录的固定词条、固定套装与恩宠门槛。",
             "未模拟随机词条、角色能力需求或完整实战乘区；合计不能预测最终伤害。",
-            "联网检索结果仅用于推测词义，需以游戏内和本地资料为准。",
+            "默认本地优先：未开启“联网补充”时不发起联网请求；开启时只发送“仁王3 + 关键词”，结果仅用于推测词义，需以游戏内和本地资料为准。",
             "本机目录、词条表与私有历史不发送给外部模型。",
         ],
     }
@@ -217,6 +217,7 @@ class Assistant:
         history = params.pop("history", [])[-run.remote.history :]
         read_ms = params.pop("read_ms", None)
         memory = params.pop("memory", None) or {}
+        online = bool(params.pop("online", False))
         run.memory = memory
         original = params["question"]
         source = params.get("source", "all")
@@ -464,35 +465,53 @@ class Assistant:
                     "已修正" if docs else "未命中",
                 )
         if missing_build and source == "all" and not required:
-            found = infer_intent(q, self.index)
+            found = infer_intent(q, self.index, online=online)
+            online_hit = bool(found.get("在线"))
             run.web = {
+                "启用": online,
+                "在线": online_hit,
                 "关键词": found.get("关键词", ""),
                 "关联词": found.get("关联词", []),
                 "检索词": found.get("检索词", []),
                 "联网结果": found.get("联网结果", []),
             }
-            run.add(
-                "联网检索",
-                "WebSearch",
-                {"关键词": run.web["关键词"], "检索词": run.web["检索词"]},
-                {
-                    "状态": found.get("状态", ""),
-                    "结果": run.web["联网结果"][:5],
-                    "关联词": run.web["关联词"],
-                },
-                "完成" if found.get("状态") == "完成" else "未命中",
-            )
+            if online:
+                run.add(
+                    "联网检索",
+                    "WebSearch",
+                    {"关键词": run.web["关键词"], "检索词": run.web["检索词"]},
+                    {
+                        "状态": found.get("状态", ""),
+                        "结果": run.web["联网结果"][:5],
+                        "关联词": run.web["关联词"],
+                    },
+                    "完成" if online_hit else "未命中",
+                )
+            else:
+                run.add(
+                    "联网检索",
+                    "WebSearch",
+                    {"启用": False},
+                    "默认本地优先，未启用联网补充（需用户勾选）",
+                    "跳过",
+                )
             if found.get("答案"):
                 plan = found["答案"]
                 docs = found.get("文档", [])
                 run.add(
                     "意图推断",
                     "WebIntent",
-                    {"关键词": run.web["关键词"], "关联词": run.web["关联词"]},
+                    {
+                        "关键词": run.web["关键词"],
+                        "关联词": run.web["关联词"],
+                        "联网补充": online,
+                    },
                     {
                         "命中词": run.web["关联词"],
                         "本地证据数": len(docs),
-                        "回答方式": "联网意图 · 相关证据",
+                        "回答方式": (
+                            "联网意图 · 相关证据" if online_hit else "本地意图 · 相关证据"
+                        ),
                     },
                     "完成",
                 )
@@ -510,7 +529,11 @@ class Assistant:
             if "### 分部位配装" in plan:
                 mode = "配装试算"
             elif "### 意图推断" in plan:
-                mode = "联网意图 · 相关证据"
+                mode = (
+                    "联网意图 · 相关证据"
+                    if getattr(run, "web", {}).get("在线")
+                    else "本地意图 · 相关证据"
+                )
             else:
                 mode = "增伤依据"
         else:
@@ -546,11 +569,14 @@ class Assistant:
             or (history and history[-1]["local"] and (q != original or (free and source != "free")))
         )
         if plan:
-            reason = (
-                "使用联网检索与本机资料整理，结果不外发"
-                if "### 意图推断" in plan
-                else "使用本机装备证据，结果不外发"
-            )
+            if "### 意图推断" in plan:
+                reason = (
+                    "使用联网补充与本机资料整理，结果不外发"
+                    if getattr(run, "web", {}).get("在线")
+                    else "使用本机资料推断意图，结果不外发"
+                )
+            else:
+                reason = "使用本机装备证据，结果不外发"
         elif private:
             reason = "本机请求或私有上下文，禁止外发"
         elif not docs and not free:
@@ -574,11 +600,14 @@ class Assistant:
         elif use_local:
             system_text = SYSTEM_EVIDENCE if docs else SYSTEM_FREE
         elif plan:
-            system_text = (
-                "本轮未调用生成模型：联网检索与本地资料整理，结果不外发。"
-                if "### 意图推断" in plan
-                else "本轮未调用生成模型：使用本机装备证据试算，结果不外发。"
-            )
+            if "### 意图推断" in plan:
+                system_text = (
+                    "本轮未调用生成模型：联网补充与本地资料整理，结果不外发。"
+                    if getattr(run, "web", {}).get("在线")
+                    else "本轮未调用生成模型：本地资料推断意图，结果不外发。"
+                )
+            else:
+                system_text = "本轮未调用生成模型：使用本机装备证据试算，结果不外发。"
         elif any(d["source"] != "wiki" for d in docs):
             system_text = "本轮未调用生成模型：证据含本机资料、规则或词条表，禁止外发。"
         else:
@@ -812,12 +841,16 @@ class Assistant:
             trace.append(f"意图路由 · DeepSeek 选择 {used['tool']}（{label}）")
         if getattr(run, "web", None) and run.web.get("关键词"):
             related = "、".join(run.web.get("关联词") or ["未识别"])
-            trace.append(f"联网意图 · {run.web['关键词']} → 关联词 {related}")
+            label = "联网意图" if run.web.get("在线") else "本地意图"
+            trace.append(f"{label} · {run.web['关键词']} → 关联词 {related}")
         if "### 意图推断" in plan:
             web_count = sum(1 for d in docs if d["source"] == "web")
-            trace.append(
-                f"匹配资料 · 联网检索 {web_count} 条 + 本地证据 {len(docs) - web_count} 条"
-            )
+            if web_count:
+                trace.append(
+                    f"匹配资料 · 本地证据 {len(docs) - web_count} 条 + 联网补充 {web_count} 条"
+                )
+            else:
+                trace.append(f"匹配资料 · 本地证据 {len(docs)} 条（未联网）")
         elif docs:
             trace.append("匹配资料 · " + "、".join(d["section"] or d["title"] for d in docs))
             if any(d["source"] == "catalog" for d in docs):
@@ -830,7 +863,12 @@ class Assistant:
                 trace.append("未识别本地配装目标，改由模型基于问题推理（不发送本机资料）")
         if plan:
             if "### 意图推断" in plan:
-                trace.append("联网检索仅用于推测词义；增伤与数值取自本机资料，联网结果未发送给模型")
+                if getattr(run, "web", {}).get("在线"):
+                    trace.append(
+                        "联网补充仅用于推测词义；增伤与数值取自本机资料，联网结果未发送给模型"
+                    )
+                else:
+                    trace.append("未发起联网请求；增伤与数值取自本机资料，本机数据未发送给模型")
             else:
                 trace.append("本机证据检索与确定性试算；装备目录数据未发送给模型")
         trace.append("回答方式 · " + mode)

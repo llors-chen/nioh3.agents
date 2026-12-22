@@ -1,5 +1,11 @@
 # `nioh/web/server.py` 变更记录
 
+## 版本 0.7.5 · 2026-12-22
+
+`/api/ask` 接受 `online`（默认 false）并校验必须为布尔值；仅在 `/api/ask` 传入 chain，`/api/search` 等其他接口不受影响。
+
+验证方式为 `test_turns` 的非布尔 `online` 返回 400 断言。
+
 ## 版本 0.7.1 · 2026-12-22
 
 问答改用 Sessions.read_context 取得历史与检索说明，并将 memory 随请求传给 chain 以展示实际历史窗口、同主题预留与召回结果。

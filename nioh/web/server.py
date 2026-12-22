@@ -163,10 +163,12 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
                 q = params.get("question", "")
                 source = params.get("source", "all")
                 required = params.get("required", [])
+                online = params.get("online", False)
                 if (
                     not isinstance(q, str)
                     or not 0 < len(q.strip()) <= 500
                     or source not in ("all", "wiki", "local", "catalog", "free")
+                    or not isinstance(online, bool)
                     or (source == "free" and (required or self.path != "/api/ask"))
                     or not isinstance(required, list)
                     or len(required) > 8
@@ -180,6 +182,7 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
             params = {"question": q.strip(), "source": source, "required": required}
             if self.path == "/api/search":
                 return self.reply(assistant.index.search(**params))
+            params["online"] = online
             started = perf_counter()
             token, history, memory = sessions.read_context(token, q)
             read_ms = round((perf_counter() - started) * 1000, 3)

@@ -83,6 +83,14 @@ def test_turns(site):
     with pytest.raises(HTTPError) as err:
         ask(dummy)
     assert err.value.code == 422 and dummy.encode() not in err.value.read()
+    with pytest.raises(HTTPError) as bad:
+        req = Request(
+            site + "/api/ask",
+            data=json.dumps({"question": "幻刃", "online": "yes"}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        urlopen(req)
+    assert bad.value.code == 400
     with pytest.raises(HTTPError) as missing:
         urlopen(site + "/config/models/deepseek.key")
     assert missing.value.code == 404
@@ -95,6 +103,7 @@ def test_chat(site, width):
         page = browser.new_page(viewport={"width": width, "height": 820})
         page.set_default_timeout(5000)
         page.goto(site)
+        assert not page.locator("#online").is_checked()
         page.get_by_text("琢技如何充能？").click()
         page.locator("details:not(.trace) summary").first.click()
         assert page.locator("details p").is_visible()
