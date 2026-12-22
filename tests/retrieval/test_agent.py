@@ -453,6 +453,147 @@ def test_illusion_and_power_goals(agent):
     assert "威力点数" in overview["answer"] and "威力神" in overview["answer"]
 
 
+def test_thrust_goals_build(agent):
+    from nioh.retrieval.builds import build_intent, objective
+
+    assert objective("给我一套刺击伤害最高的配装") == ("刺击伤害", "武士", True)
+    assert objective("近身刺击伤害配装") == ("追击和近身刺击伤害", "武士", True)
+    assert objective("追击伤害配装") == ("追击和近身刺击伤害", "武士", True)
+    assert build_intent("给我一套背水伤害最高的配装")
+    assert objective("给我一套背水伤害最高的配装") is None
+    docs = [
+        *agent.index.docs,
+        {
+            "source": "wiki",
+            "title": "测试甲",
+            "section": "测试甲",
+            "group": "武士轻甲",
+            "item": "测试甲",
+            "attrs": {"套装": "刺套", "2件效果": "刺击伤害+8.0%"},
+            "body": "套装：刺套。2件效果：刺击伤害+8.0%。",
+            "edges": [],
+            "url": "wiki",
+        },
+        {
+            "source": "catalog",
+            "uid": "9001",
+            "item": "试枪",
+            "title": "试枪",
+            "section": "试枪",
+            "style": "武士",
+            "group": "枪",
+            "slots": ["主武器", "副武器"],
+            "attrs": {"风格": "武士", "固有词条": "刺击伤害 +4.2%"},
+            "body": "试枪（武士·枪） 固有词条：刺击伤害 +4.2%。",
+            "edges": [],
+            "url": "",
+            "wiki_url": "",
+        },
+        {
+            "source": "catalog",
+            "uid": "9002",
+            "item": "测试甲",
+            "title": "测试甲",
+            "section": "测试甲",
+            "style": "武士",
+            "group": "身体",
+            "slots": ["身体"],
+            "attrs": {"套装": "刺套", "固有词条": "无", "风格": "武士"},
+            "body": "测试甲 套装：刺套。",
+            "edges": [],
+            "url": "",
+            "wiki_url": "",
+        },
+        {
+            "source": "catalog",
+            "uid": "9003",
+            "item": "测试乙",
+            "title": "测试乙",
+            "section": "测试乙",
+            "style": "武士",
+            "group": "头部",
+            "slots": ["头部"],
+            "attrs": {"套装": "刺套", "固有词条": "无", "风格": "武士"},
+            "body": "测试乙 套装：刺套。",
+            "edges": [],
+            "url": "",
+            "wiki_url": "",
+        },
+        {
+            "source": "catalog",
+            "item": "刺套",
+            "title": "刺套",
+            "section": "刺套",
+            "style": "武士",
+            "group": "武士套装",
+            "members": ["9002", "9003"],
+            "attrs": {"2件效果": "刺击伤害+8.0%"},
+            "body": "刺套 2件效果：刺击伤害+8.0%",
+            "edges": [],
+            "url": "",
+            "wiki_url": "",
+        },
+    ]
+    app = Assistant({"docs": docs, "updated": "test"})
+    r = app.chain.invoke({"question": "给我一套刺击伤害最高的配装"})
+    assert r["mode"] == "配装试算" and "12.2%" in r["answer"]
+    assert "试枪" in r["answer"] and "刺套" in r["answer"]
+    steps = {s["stage"]: s for s in r["debug"]["steps"]}
+    assert steps["知识检索"]["tool"] == "Index.effects"
+    assert "改写复查" not in steps
+    assert r["debug"]["context"]["历史检索"]["窗口上限"] == 6
+
+
+def test_unknown_build_uses_model(agent, monkeypatch):
+    agent.remote = DeepSeek(key="fake-only")
+    seen = {}
+
+    def generate(q, docs, history, **kwargs):
+        seen.update(q=q, docs=docs, allow_free=kwargs.get("allow_free"))
+        return "这是通用配装思路，不含本地数值。"
+
+    monkeypatch.setattr(agent.remote, "generate", generate)
+    r = agent.chain.invoke({"question": "给我一套背水伤害最高的配装"})
+    assert seen == {"q": "给我一套背水伤害最高的配装", "docs": [], "allow_free": True}
+    assert r["mode"] == "DeepSeek · 自由问答（无资料引用）"
+    assert r["answer"].startswith("本地资料未识别到该配装目标")
+    assert not r["sources"]
+    stages = [s["stage"] for s in r["debug"]["steps"]]
+    assert "改写复查" not in stages and "知识检索" in stages
+    ctx = r["debug"]["context"]
+    assert "本轮无资料时" in ctx["系统提示词"]
+    assert {"系统提示词", "工具定义", "历史检索", "预留缓冲"} <= set(ctx)
+    assert any(t.startswith("Sessions.read ｜") for t in ctx["工具定义"])
+
+
+def test_read_context(tmp_path):
+    s = Sessions(3, tmp_path / "ctx.sqlite")
+    token, history = s.read("")
+    assert history == []
+    for i in range(4):
+        s.append(
+            token,
+            history,
+            f"问题{i}",
+            {
+                "sources": [{"section": f"主题{i}", "source": "wiki"}],
+                "answer": f"答{i}",
+                "mode": "资料摘答",
+            },
+        )
+    token, history, memory = s.read_context(token, "主题0怎么办")
+    assert memory["已存轮数"] == 4 and memory["窗口上限"] == 3
+    assert memory["同主题预留槽位"] == 1
+    assert memory["同主题召回"]["命中"] is True and memory["同主题召回"]["话题"] == "主题0"
+    assert [t["question"] for t in history] == ["问题0", "问题2", "问题3"]
+    assert memory["最终载入轮数"] == 3 and memory["同主题召回"]["保留最近轮数"] == 2
+    _, _, miss = s.read_context(token, "完全不相关")
+    assert miss["同主题召回"]["命中"] is False and miss["最终载入轮数"] == 3
+    token2, history2 = s.read(token, "主题0怎么办")
+    assert token2 == token and [t["question"] for t in history2] == ["问题0", "问题2", "问题3"]
+    s.db.close()
+
+
 def test_separate_groups(agent):
     app = with_graces(agent)
     choices = {

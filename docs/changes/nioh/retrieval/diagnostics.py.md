@@ -1,5 +1,11 @@
 # `nioh/retrieval/diagnostics.py` 变更记录
 
+## 版本 0.7.1 · 2026-12-22
+
+新增固定编排的工具定义目录 TOOL_DEFINITIONS；Run 增加 context、memory 字段并在 finish 中输出经 clean 截断的上下文装配和更新后的 limits。
+
+验证方式为 `scripts/dev/run.ps1 test retrieval`。
+
 ## 版本 0.6.0 · 2026-12-22
 
 记录单轮执行顺序、受限上下文、调用结果、耗时、修正次数及回退原因，屏蔽推理字段与敏感文本。

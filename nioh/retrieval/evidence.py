@@ -84,14 +84,17 @@ def retrieve_effects(index, question, target, source, run, required=()):
             if re.search(EXCLUDE + re.escape(d["item"]), question):
                 continue
             ev.graces.append(d)
-        elif d.get("section") == "武家加成" and goal == "忍术伤害":
+        elif d.get("section") == "武家加成":
+            pattern = re.compile(
+                r"^\d+\s+(\S+)\s+.*?" + re.escape(goal) + r"\s+([\d.]+%)\s+([\d.]+%)"
+            )
             for line in d["body"].splitlines():
-                effect = re.search(r"^\d+\s+(\S+)\s+.*?忍术伤害\s+([\d.]+%)\s+([\d.]+%)", line)
+                effect = pattern.search(line)
                 if effect:
                     ev.related.append(
                         (
                             "武家（装备外）",
-                            f"{effect[1]} · 忍术伤害基础 {effect[2]}，最高 {effect[3]}",
+                            f"{effect[1]} · {goal}基础 {effect[2]}，最高 {effect[3]}",
                             d,
                         )
                     )
@@ -106,6 +109,8 @@ def retrieve_effects(index, question, target, source, run, required=()):
                 kind = "仅限幻术"
             elif goal == "忍术伤害" and value.startswith("属性攻击伤害"):
                 kind = "仅限属性攻击"
+            elif goal == "刺击伤害" and value.startswith("追击和近身刺击伤害"):
+                kind = "追击/近身刺击（独立词条）"
             elif re.match(r"忍术威力\s*\+\d+", value):
                 kind = "威力点数"
             elif (
@@ -118,7 +123,7 @@ def retrieve_effects(index, question, target, source, run, required=()):
                 seen.add((d["item"], level))
                 ev.related.append((kind, f"{d['item']} {level}件 · {value}", d))
     run.add(
-        "增伤证据检索",
+        "知识检索",
         "Index.effects",
         {
             "查询词": phrases,
@@ -130,6 +135,7 @@ def retrieve_effects(index, question, target, source, run, required=()):
         },
         {
             "原始命中": len(hits),
+            "命中概览": [d["section"] or d["title"] for d in hits[:16]],
             "证据来源": [
                 {"名称": d["section"], "出处": d.get("wiki_url") or d.get("url", "")}
                 for d in ev.sets + ev.graces + ev.fixed
