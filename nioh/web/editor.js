@@ -1,5 +1,6 @@
 // A draft is isolated from the saved build until explicit confirmation.
 let draft = [], options = [], recognized = [], reviewRows = []
+let fixed = [], corrections = new Map()
 let matchVersion = 0, imageVersion = 0
 const targetSlot = () => $('editSlot').value
 const targetStyle = () => $('style').value
@@ -18,6 +19,11 @@ function fillItems() {
 function changeItem() {
   const old=builds[targetStyle()][targetSlot()]
   draft=old?.id===$('editItem').value ? structuredClone(old.rolls || []) : []
+  corrections=new Map()
+  fixed=[]
+  options=[]
+  $('picked').replaceChildren()
+  $('locked').replaceChildren()
   $('rollQuery').value=''
   runMatch()
 }
@@ -39,7 +45,7 @@ $('editor').onclose=()=>{
   $('shot').value=$('rawLines').value=''
   $('preview').hidden=true
   $('preview').width=1
-  for(const id of ['review','picked','manual','itemHints']) $(id).replaceChildren()
+  for(const id of ['review','picked','manual','itemHints','locked']) $(id).replaceChildren()
 }
 $('editSlot').onchange=fillItems
 $('editItem').onchange=changeItem
@@ -49,6 +55,37 @@ function addOption(option, value) {
   if(draft.some(r=>r.key===option.key)) return setError('这条记录已选，可以直接改值。')
   draft.push({key:option.key,value:value ?? (option.high?'':option.low)})
   drawPicked()
+}
+function drawLocked() {
+  const box=$('locked')
+  box.replaceChildren()
+  const d=byId.get($('editItem').value)
+  if(!d) return
+  if(!fixed.length) {
+    add(box,'small',d.attrs.固有词条==='无'?'无固定词条':'固定词条待核实')
+    return
+  }
+  add(box,'strong',targetSlot()==='副武器'?'固定词条 · 副武器不生效':'固定词条 · 名称已锁定')
+  for(const f of fixed) {
+    const row=add(box,'div','','fixedRow')
+    const label=add(row,'div',f.name)
+    if(!f.editable) {
+      add(row,'strong',f.value)
+      continue
+    }
+    add(label,'small','参考 '+f.value)
+    const input=add(row,'input','')
+    input.value=corrections.get(f.key) ?? f.value
+    input.setAttribute('aria-label','校正 '+f.name)
+    input.maxLength=12
+    input.oninput=()=>corrections.set(f.key,input.value)
+    add(row,'button','还原').onclick=()=>{
+      corrections.delete(f.key)
+      input.value=f.value
+      for(const r of reviewRows) if(r.select.value===f.key) r.check.checked=false
+      showCount()
+    }
+  }
 }
 function drawPicked() {
   const box=$('picked')
@@ -86,6 +123,7 @@ function drawReview(lines) {
   box.replaceChildren()
   reviewRows=[]
   for(const line of lines) {
+    if(line.raw.trim()===byId.get($('editItem').value)?.item) continue
     const row=add(box,'div','','reviewLine')
     const confidence=recognized.find(r=>r.text===line.raw)?.confidence
     const heading=add(row,'label','')
@@ -112,10 +150,14 @@ function drawReview(lines) {
     const note=add(row,'small','')
     function update() {
       const pick=line.candidates[select.selectedIndex]
-      const opt=options.find(o=>o.key===pick.key)
+      const opt=[...fixed,...options].find(o=>o.key===pick.key)
       input.placeholder=opt?.unit || '无数值'
       input.disabled=!opt?.unit
       if(input.disabled) input.value=''
+      if(pick.fixed) {
+        note.textContent='勾选后用此值替换固定词条，不重复添加。请核对正负号和单位。'
+        return
+      }
       note.textContent='名称相似度 '+pick.score+'% · '+(pick.fit?'原值符合参考':'请确认数值和单位')+' · 勾选后才导入'
     }
     select.onchange=update
@@ -149,6 +191,13 @@ async function runMatch() {
     const r=await api('match',{style:targetStyle(),slot:targetSlot(),id,lines})
     if(current!==matchVersion) return
     options=r.options
+    fixed=r.fixed
+    draft=draft.filter(row=>{
+      if(!fixed.some(f=>f.key===row.key) || corrections.has(row.key)) return true
+      corrections.set(row.key,row.value)
+      return false
+    })
+    drawLocked()
     for(const hint of r.items) {
       const b=add($('itemHints'),'button',hint.item+' · '+hint.score+'%')
       b.onclick=()=>{ $('editItem').value=hint.id;changeItem() }
@@ -156,7 +205,7 @@ async function runMatch() {
     drawPicked()
     drawManual()
     drawReview(r.lines)
-    setProgress(!id?'请确认装备名称。':lines.length?'请核对候选，勾选要添加的词条。':'可直接手动选词条。')
+    setProgress(!id?'请确认装备名称。':lines.length?'勾选要校正或添加的词条。':'可直接手动选词条。')
     $('saveRolls').disabled=!id
     if(lines.length) $('itemHints').scrollIntoView({block:'start'})
   } catch { setProgress('匹配失败，请检查文字与位置。') }
@@ -213,21 +262,31 @@ $('saveRolls').onclick=async()=>{
   const style=targetStyle()
   const old=builds[style][slot]
   const imported=reviewRows.filter(r=>r.check.checked).map(r=>({key:r.select.value,value:r.input.value}))
-  const rolls=[...draft,...imported]
-  if(reviewRows.length && !imported.length && !draft.length) return setError('请勾选要采纳的词条，或手动添加。')
+  const values=new Map(corrections)
+  const accepted=new Map()
+  for(const r of imported) {
+    if(!fixed.some(f=>f.key===r.key)) continue
+    if(accepted.has(r.key) && accepted.get(r.key)!==r.value)
+      return setError('同一固定词条识别到不同数值，请只勾选一条。')
+    accepted.set(r.key,r.value)
+    values.set(r.key,r.value)
+  }
+  const rolls=[...draft,...imported.filter(r=>!accepted.has(r.key)),...[...values].map(([key,value])=>({key,value}))]
+  if(reviewRows.length && !imported.length && !draft.length && !fixed.length) return setError('请勾选要采纳的词条，或手动添加。')
   if(new Set(rolls.map(r=>r.key)).size!==rolls.length) return setError('同一条记录重复，请取消重复选择。')
   if(rolls.some(r=>secret.test(r.value))) return setError(warning)
   if(old?.rolls?.length && old.id!==id && !confirm('确认替换原有装备及词条？')) return
   const choice={id,rolls,grace:old?.id===id?old.grace:''}
+  const version=matchVersion
   $('saveRolls').disabled=true
   try {
     const r=await api('loadout',{style,choices:{[slot]:choice}})
-    if(!$('editor').open) return
+    if(!$('editor').open || version!==matchVersion) return
     const mismatch=r.entries[0].rolls.filter(row=>!row.verified)
     if(mismatch.length&&!confirm('有 '+mismatch.length+' 条数值超出参考范围，将保留但不合计。继续吗？')) return
     builds[style][slot]=choice
     $('editor').close()
     drawGear()
-  } catch {setError('请核对部位和数值。百分比要带 %，等级请填 A、B+ 等。')}
-  finally { $('saveRolls').disabled=false }
+  } catch {setError('请检查同名重复、正负号和单位。百分比需带 %，等级如 B+。')}
+  finally { if(version===matchVersion) $('saveRolls').disabled=false }
 }

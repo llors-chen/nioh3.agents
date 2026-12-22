@@ -19,9 +19,10 @@ async function api(path, data) {
   return res.json()
 }
 function link(parent, item) {
+  const guide = ['https://gamewith.jp/nioh3/540728','https://gamewith.jp/nioh3/540722'].includes(item.url)
   const catalog = item.url.startsWith('https://github.com/lylarcher/Nioh3EquipmentAffixEditor/blob/')
-  if (!catalog && !item.url.startsWith('https://www.niohwiki.com/mediawiki/')) return
-  const a = add(parent,'a',catalog ? '词条库 v2.21 ↗' : '查看 Wiki 原文 ↗')
+  if (!guide && !catalog && !item.url.startsWith('https://www.niohwiki.com/mediawiki/')) return
+  const a = add(parent,'a',guide ? 'GameWith ↗' : catalog ? '词条库 v2.21 ↗' : '查看 Wiki 原文 ↗')
   a.href = item.url
   a.target = '_blank'
   a.rel = 'noopener noreferrer'
@@ -135,15 +136,70 @@ $('ask').onsubmit = async e => {
 }
 $('reset').addEventListener('click', () => $('examples').hidden = false)
 
+// Only construct known DOM elements. Model output and historical text are untrusted.
+function inlineText(parent, text) {
+  for(const part of text.split(/(\*\*[^*\n]+\*\*|\[\d+\])/g)) {
+    if(part.startsWith('**') && part.endsWith('**')) add(parent,'strong',part.slice(2,-2))
+    else if(/^\[\d+\]$/.test(part)) add(parent,'sup',part)
+    else parent.append(document.createTextNode(part))
+  }
+}
+function renderAnswer(result, answer) {
+  const box=add(result,'div','','answer')
+  const lines=answer.trim().split(/\r?\n/).map(s=>s.trim())
+  const cells=s=>s.replace(/^\||\|$/g,'').split('|').map(t=>t.trim())
+  let list
+  for(let i=0;i<lines.length;i++) {
+    const line=lines[i]
+    const point=line.match(/^([-*•]|\d+[.)、])\s+(.+)/)
+    if(point) {
+      const type=/^\d/.test(point[1])?'ol':'ul'
+      if(list?.localName!==type) {
+        list=add(box,type,'')
+        if(type==='ol') list.start=parseInt(point[1],10)
+      }
+      inlineText(add(add(list,'li',''),'p',''),point[2])
+      continue
+    }
+    list=null
+    if(!line) continue
+    const next=lines[i+1] || ''
+    if(line.includes('|') && next.includes('|') && cells(next).every(s=>/^:?-{2,}:?$/.test(s))) {
+      const table=add(add(box,'div','','comparison'),'table','')
+      const row=(s,tag)=>{
+        const tr=add(table,'tr','')
+        for(const value of cells(s)) inlineText(add(tr,tag,''),value)
+      }
+      row(line,'th')
+      i++
+      while(lines[i+1]?.includes('|')) row(lines[++i],'td')
+      continue
+    }
+    if(/^#{1,6}\s/.test(line)) {
+      inlineText(add(box,'h3',''),line.replace(/^#+\s+/,''))
+      continue
+    }
+    const legacy=line.match(/^【([^】]+)】(.+)/)
+    if(legacy) {
+      add(box,'h3',legacy[1])
+      for(const fact of legacy[2].split('；')) inlineText(add(box,'p',''),fact)
+      continue
+    }
+    if(/^---+$/.test(line)) continue
+    const parts=line.length>105 ? line.split(/(?<=[。！？])(?!(?:\s*\[\d+\]))/) : [line]
+    for(const part of parts) if(part.trim()) inlineText(add(box,'p',''),part)
+  }
+}
+
 function renderTurn(result,r) {
   result.textContent = ''
   add(result,'small',r.mode)
+  renderAnswer(result,r.answer)
   if (r.trace) {
-    const trace = add(result,'div','','trace')
-    add(trace,'strong','回答依据')
+    const trace = add(result,'details','','trace')
+    add(trace,'summary','回答依据')
     for (const text of r.trace) add(trace,'div',text)
   }
-  add(result,'p',r.answer)
   r.sources.forEach((s,i) => {
     const d = add(result,'details','')
     add(d,'summary','['+(i+1)+'] '+s.title+'　'+s.section)

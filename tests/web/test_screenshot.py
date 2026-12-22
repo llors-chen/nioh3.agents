@@ -49,15 +49,29 @@ def test_import(width, monkeypatch):
     }
     tables["accessory_items"] = {"items": []}
     tables["melee_weapon_affixes"] = {
-        "affixes": [{"effect_id": 1, "name": "(星)武技伤害 +9.2% ~ +10.3%", "category": "伤害"}]
+        "affixes": [
+            {"effect_id": 1, "name": "(星)武技伤害 +9.2% ~ +10.3%", "category": "伤害"},
+            {"effect_id": 2, "name": "(同名固定)精力 +20", "category": "精力"},
+        ]
     }
-    app = Assistant({"docs": list(build_catalog(tables, [])), "updated": "today"})
+    wiki = [
+        {
+            "item": "测试刀",
+            "group": "刀",
+            "source": "wiki",
+            "attrs": {"固有词条": "精力 +20"},
+            "url": "wiki",
+        }
+    ]
+    app = Assistant({"docs": list(build_catalog(tables, wiki)), "updated": "today"})
     monkeypatch.setattr(
         server,
         "recognize",
         lambda data: [
             {"text": "测试刀", "confidence": 98},
             {"text": "武技傷書+10.2%", "confidence": 75},
+            {"text": "精力+25", "confidence": 97},
+            {"text": "精力+25", "confidence": 97},
         ],
     )
     with server.create(app, 0) as httpd, sync_playwright() as w:
@@ -76,12 +90,17 @@ def test_import(width, monkeypatch):
             )
             p.locator("#itemHints button").first.click()
             tick = p.locator("#review input[type=checkbox]:enabled")
-            tick.wait_for()
-            assert not tick.is_checked()
+            tick.nth(2).wait_for()
+            assert not tick.first.is_checked()
+            assert p.locator("#locked input").input_value() == "+20"
+            assert not p.locator("#locked button").filter(has_text="移除").count()
             assert p.locator("#editor").evaluate("e=>e.scrollWidth<=e.clientWidth")
-            tick.check()
+            for i in range(3):
+                tick.nth(i).check()
             p.locator("#saveRolls").click()
             p.locator("#bonuses").filter(has_text="10.2%").wait_for()
+            assert "精力　25" in p.locator("#bonuses").inner_text()
+            assert "精力　45" not in p.locator("#bonuses").inner_text()
             stored = p.evaluate("localStorage.getItem('nioh.gear.v1')")
             assert "武技傷書" not in stored
             assert json.loads(stored)["武士"]["主武器"]["rolls"][0]["value"] == "+10.2%"
@@ -89,9 +108,20 @@ def test_import(width, monkeypatch):
             p.locator("#gearTab").click()
             p.locator("#bonuses").filter(has_text="10.2%").wait_for()
             p.locator(".editBtn").first.click()
+            assert p.locator("#locked input").input_value() == "+25"
+            p.locator("#locked button").click()
             p.locator(".rollRow input").fill("+9.7%")
             p.locator("#saveRolls").click()
             p.locator("#bonuses").filter(has_text="9.7%").wait_for()
+            assert "精力　20" in p.locator("#bonuses").inner_text()
+            legacy = {
+                "武士": {"主武器": {"id": "9", "rolls": [{"key": "近战-0x0002", "value": "+22"}]}}
+            }
+            p.evaluate("x=>localStorage.setItem('nioh.gear.v1',JSON.stringify(x))", legacy)
+            p.reload()
+            p.locator("#gearTab").click()
+            p.locator("#bonuses").filter(has_text="精力　22").wait_for()
+            assert "精力　42" not in p.locator("#bonuses").inner_text()
             browser.close()
         finally:
             httpd.shutdown()

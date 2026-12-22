@@ -72,6 +72,65 @@ def similarity(query, target):
     return round(fuzz.ratio(query, target))
 
 
+REDUCTION = "组合效果的所需装备数"
+
+
+def identity(name):
+    return (
+        canonical(name)
+        .replace("▲", "")
+        .replace("▼", "")
+        .replace("架势", "架式")
+        .replace("架式的攻击", "架式攻击的")
+        .replace("状态累计", "状态累积")
+    )
+
+
+def reserved(doc):
+    return canonical(doc["affix"]).startswith("(同名固定)")
+
+
+def fixed_rows(item):
+    text = item["attrs"].get("固有词条", "")
+    if text in ("", "无", "未标注", "待核实"):
+        return []
+    result = {}
+    for label in re.split(r"[;；]|(?<=%)\s+(?=[^\d+\-])", text):
+        name, value, _ = fields(label)
+        if not name:
+            continue
+        name = identity(name)
+        result.setdefault(
+            name,
+            {
+                "key": f"fixed:{item['uid']}:{name}",
+                "name": name,
+                "label": label.strip(),
+                "value": value,
+                "unit": unit(value),
+                "source": "reference",
+                "editable": bool(value) and name != REDUCTION,
+                "verified": True,
+            },
+        )
+    return list(result.values())
+
+
+def correct(row, value):
+    value = canonical(value).upper()
+    if (
+        not row["editable"]
+        or not re.fullmatch(rf"{NUMBER}|{GRADE}", value)
+        or unit(value) != row["unit"]
+    ):
+        raise ValueError("固定词条单位不符或不可校正")
+    if unit(value) != "等级":
+        number = Decimal(value.rstrip("%"))
+        if not number or (number < 0) != row["value"].startswith("-"):
+            raise ValueError("请核对固定词条正负号")
+    return {**row, "value": value, "source": "confirmed"}
+
+
 class RollBook:
     def __init__(self, docs):
         self.records = {}
@@ -79,7 +138,26 @@ class RollBook:
             name, low, high = fields(d["affix"])
             self.records[key_for(d)] = (d, name, low, high)
 
-    def choices(self, tag):
+    def legacy_keys(self, items):
+        """Only offer one-way upgrades for a matching effect, slot, and unit."""
+        lookup = {}
+        for key, (d, name, low, _) in self.records.items():
+            if not reserved(d) and PREFIX.match(canonical(d["affix"])):
+                continue
+            lookup.setdefault((identity(name), unit(low)), []).append((key, d, low))
+        result = {}
+        for item in items:
+            keys = {}
+            for row in fixed_rows(item):
+                for key, doc, low in lookup.get((row["name"], row["unit"]), []):
+                    if allowed(item_tag(item), doc) and (row["editable"] or low == row["value"]):
+                        keys[key] = row["key"] if row["editable"] else ""
+            if keys:
+                result[item["uid"]] = keys
+        return result
+
+    def choices(self, tag, fixed=()):
+        locked = {row["name"] for row in fixed}
         return [
             {
                 "key": key,
@@ -89,14 +167,29 @@ class RollBook:
                 "high": high,
                 "category": d["attrs"]["类型"],
             }
-            for key, (d, _, low, high) in self.records.items()
-            if allowed(tag, d)
+            for key, (d, name, low, high) in self.records.items()
+            if allowed(tag, d) and not reserved(d) and identity(name) not in locked
         ]
 
-    def match(self, line, tag):
+    def match(self, line, tag, fixed=None):
         name, value, _ = fields(line)
         ranking = []
+        locked = {row["name"] for row in fixed or ()}
+        for row in fixed or ():
+            score = similarity(identity(name), row["name"])
+            if score >= 65 and row["editable"]:
+                ranking.append(
+                    {
+                        "key": row["key"],
+                        "score": score,
+                        "fixed": True,
+                        "fit": unit(value) == row["unit"],
+                        "label": "校正固定 · " + row["label"],
+                    }
+                )
         for key, (doc, target, low, high) in self.records.items():
+            if fixed is not None and (reserved(doc) or identity(target) in locked):
+                continue
             if not allowed(tag, doc):
                 continue
             score = similarity(name, target)
@@ -104,14 +197,16 @@ class RollBook:
                 continue
             fits = in_range(value, low, high)
             ranking.append({"key": key, "score": score, "fit": fits, "label": doc["affix"]})
-        ranking.sort(key=lambda r: (-r["score"], not r["fit"], r["label"]))
+        ranking.sort(key=lambda r: (-r["score"], not r.get("fixed"), not r["fit"], r["label"]))
         return {"raw": line, "value": value, "candidates": ranking[:5]}
 
     def checked(self, item, rows):
         if not isinstance(rows, list) or len(rows) > 24:
             raise ValueError("词条数量过多")
         selected = []
+        fixed = {r["key"]: r for r in fixed_rows(item)}
         seen = set()
+        names = {r["name"] for r in fixed.values()}
         for row in rows:
             if not isinstance(row, dict):
                 raise TypeError
@@ -119,13 +214,20 @@ class RollBook:
             value = row.get("value", "")
             if (
                 not isinstance(key, str)
-                or key not in self.records
+                or (key not in self.records and key not in fixed)
                 or key in seen
                 or not isinstance(value, str)
             ):
                 raise ValueError("词条无效或重复")
             seen.add(key)
+            if key in fixed:
+                fixed[key] = correct(fixed[key], value)
+                continue
             d, name, low, high = self.records[key]
+            name = identity(name)
+            if reserved(d) or name in names:
+                raise ValueError("固定词条不可另选或同名词条重复")
+            names.add(name)
             if not allowed(item_tag(item), d):
                 raise ValueError("部位不匹配")
             value = canonical(value).upper()
@@ -143,7 +245,7 @@ class RollBook:
                     "unit": unit(value),
                 }
             )
-        return selected
+        return selected, list(fixed.values())
 
 
 def summarize(entries):
@@ -151,7 +253,9 @@ def summarize(entries):
     for entry in entries:
         if not entry["active"]:
             continue
-        for row in entry["rolls"]:
+        for row in entry.get("fixed", []) + entry["rolls"]:
+            if row["name"] == REDUCTION:
+                continue
             if not row["verified"] or row["unit"] not in ("%", "数值"):
                 continue
             key = (row["name"], row["unit"])
