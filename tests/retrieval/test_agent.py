@@ -157,6 +157,7 @@ def test_bad_plan(agent, monkeypatch):
 
     monkeypatch.setattr(agent.gear, "evaluate", reject)
     agent.remote = DeepSeek(key="fake-only")
+    monkeypatch.setattr(agent.remote, "route", lambda *a, **k: ("", {}))
     monkeypatch.setattr(agent.remote, "generate", lambda *a, **k: pytest.fail("no retry"))
     r = agent.chain.invoke({"question": QUESTION})
     assert "撤销" in r["debug"]["fallback"]
@@ -457,6 +458,9 @@ def test_thrust_goals_build(agent):
     from nioh.retrieval.builds import build_intent, objective
 
     assert objective("给我一套刺击伤害最高的配装") == ("刺击伤害", "武士", True)
+    assert objective("刺击伤害最高") == ("刺击伤害", "武士", True)
+    assert objective("我想提高刺击伤害") == ("刺击伤害", "武士", True)
+    assert build_intent("刺击伤害最高")
     assert objective("近身刺击伤害配装") == ("追击和近身刺击伤害", "武士", True)
     assert objective("追击伤害配装") == ("追击和近身刺击伤害", "武士", True)
     assert build_intent("给我一套背水伤害最高的配装")
@@ -548,10 +552,19 @@ def test_unknown_build_uses_model(agent, monkeypatch):
     agent.remote = DeepSeek(key="fake-only")
     seen = {}
 
+    def route(q, system, report=None):
+        if report is not None:
+            report["请求已发送"] = True
+        return (
+            '{"tool":"free_answer","goal":"背水伤害","style":"","reason":"目标不支持"}',
+            report or {},
+        )
+
     def generate(q, docs, history, **kwargs):
         seen.update(q=q, docs=docs, allow_free=kwargs.get("allow_free"))
         return "这是通用配装思路，不含本地数值。"
 
+    monkeypatch.setattr(agent.remote, "route", route)
     monkeypatch.setattr(agent.remote, "generate", generate)
     r = agent.chain.invoke({"question": "给我一套背水伤害最高的配装"})
     assert seen == {"q": "给我一套背水伤害最高的配装", "docs": [], "allow_free": True}
@@ -559,11 +572,84 @@ def test_unknown_build_uses_model(agent, monkeypatch):
     assert r["answer"].startswith("本地资料未识别到该配装目标")
     assert not r["sources"]
     stages = [s["stage"] for s in r["debug"]["steps"]]
-    assert "改写复查" not in stages and "知识检索" in stages
+    assert "改写复查" not in stages and "知识检索" in stages and "意图路由" in stages
     ctx = r["debug"]["context"]
-    assert "本轮无资料时" in ctx["系统提示词"]
+    assert "本轮无资料时" in ctx["系统提示词"]["最终回答"]
+    assert "意图路由" in ctx["系统提示词"]["意图路由"]
     assert {"系统提示词", "工具定义", "历史检索", "预留缓冲"} <= set(ctx)
-    assert any(t.startswith("Sessions.read ｜") for t in ctx["工具定义"])
+    assert any(
+        t.startswith("Sessions.read ｜") for t in ctx["工具定义"]["本机执行工具（不发送给模型）"]
+    )
+    assert any(
+        "build_loadout" in t for t in ctx["工具定义"]["模型路由工具（随意图路由系统提示词发送）"]
+    )
+    assert "意图路由 · DeepSeek 选择 free_answer" in " ".join(r["trace"])
+
+
+def test_model_router_build(agent, monkeypatch):
+    agent.remote = DeepSeek(key="fake-only")
+
+    def route(q, system, report=None):
+        if report is not None:
+            report["请求已发送"] = True
+        return (
+            '{"tool":"build_loadout","goal":"忍术伤害","style":"","reason":"要配装方案"}',
+            report or {},
+        )
+
+    monkeypatch.setattr(agent.remote, "route", route)
+    monkeypatch.setattr(agent.remote, "generate", lambda *a, **k: pytest.fail("local plan only"))
+    r = agent.chain.invoke({"question": QUESTION})
+    assert r["mode"] == "配装试算" and "13.5%" in r["answer"]
+    steps = {s["stage"]: s for s in r["debug"]["steps"]}
+    assert steps["意图路由"]["tool"] == "DeepSeek.plan" and steps["意图路由"]["state"] == "完成"
+    assert steps["意图路由"]["output"]["计划"]["tool"] == "build_loadout"
+    assert steps["知识检索"]["tool"] == "Index.effects"
+    ctx = r["debug"]["context"]
+    assert "build_loadout" in ctx["系统提示词"]["意图路由"]
+    assert "未调用生成模型" in ctx["系统提示词"]["最终回答"]
+    assert any(
+        "build_loadout" in t for t in ctx["工具定义"]["模型路由工具（随意图路由系统提示词发送）"]
+    )
+    assert any(
+        t.startswith("Sessions.read ｜") for t in ctx["工具定义"]["本机执行工具（不发送给模型）"]
+    )
+    assert "意图路由 · DeepSeek 选择 build_loadout" in " ".join(r["trace"])
+
+
+def test_model_router_override_and_fallback(agent, monkeypatch):
+    agent.remote = DeepSeek(key="fake-only")
+
+    def overview(q, system, report=None):
+        if report is not None:
+            report["请求已发送"] = True
+        return (
+            '{"tool":"evidence_overview","goal":"忍术伤害","style":"","reason":"问来源"}',
+            report or {},
+        )
+
+    monkeypatch.setattr(agent.remote, "route", overview)
+    r = agent.chain.invoke({"question": QUESTION})
+    assert r["mode"] == "增伤依据" and "### 忍术伤害 · 直接加成" in r["answer"]
+    agent.remote.route = lambda q, system, report=None: ("not json", {})
+    r = agent.chain.invoke({"question": QUESTION})
+    assert r["mode"] == "配装试算"
+    stage = next(s for s in r["debug"]["steps"] if s["stage"] == "意图路由")
+    assert stage["state"] == "未采用"
+    assert "本轮未调用意图路由" not in r["debug"]["context"]["系统提示词"]["意图路由"]
+
+
+def test_router_parse():
+    from nioh.retrieval.routing import parse_plan, router_system_prompt
+
+    plan = parse_plan('{"tool":"build_loadout","goal":"刺击伤害","style":"","reason":"x"}')
+    assert plan["tool"] == "build_loadout" and plan["goal"] == "刺击伤害"
+    fenced = '```json\n{"tool":"evidence_overview","goal":"忍术伤害"}\n```'
+    assert parse_plan(fenced)["tool"] == "evidence_overview"
+    assert parse_plan('{"tool":"build_loadout","goal":"不存在"}') is None
+    assert parse_plan('{"tool":"free_answer","goal":"背水伤害"}')["goal"] == ""
+    assert parse_plan("not json") is None
+    assert "刺击伤害" in router_system_prompt() and "build_loadout" in router_system_prompt()
 
 
 def test_read_context(tmp_path):

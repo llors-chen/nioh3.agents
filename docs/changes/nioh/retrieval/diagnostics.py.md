@@ -1,5 +1,11 @@
 # `nioh/retrieval/diagnostics.py` 变更记录
 
+## 版本 0.7.2 · 2026-12-22
+
+Run 增加 planning 意图路由记录；limits 增加“意图路由每轮至多一次，只发送问题与固定工具定义，不发送本机资料；无有效计划时沿用规则解析”。
+
+验证方式为 `scripts/dev/run.ps1 test retrieval`。
+
 ## 版本 0.7.1 · 2026-12-22
 
 新增固定编排的工具定义目录 TOOL_DEFINITIONS；Run 增加 context、memory 字段并在 finish 中输出经 clean 截断的上下文装配和更新后的 limits。

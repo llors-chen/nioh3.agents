@@ -119,6 +119,7 @@ class Run:
         self.fallback = ""
         self.context = {}
         self.memory = {}
+        self.planning = {}
 
     def clean(self, v):
         if isinstance(v, str):
@@ -156,6 +157,7 @@ class Run:
             "context": self.clean(self.context),
             "limits": [
                 "目标改写或配装试算最多一次，保留来源与必含词限制。",
+                "意图路由每轮至多一次，只发送问题与固定工具定义，不发送本机资料；无有效计划时沿用规则解析。",
                 "每轮最多一次生成请求。超时、空响应或无效引用回退到原始证据，无证据时说明缺口。",
                 "配装仅试算，不修改已保存的装备。单件效果与套装件数复核不符时丢弃方案。",
                 "本机目录、词条原表和私有历史不发给外部模型。诊断不参与下一轮。",

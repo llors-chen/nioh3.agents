@@ -78,6 +78,69 @@ class DeepSeek:
             + ANSWER_STYLE
         )
 
+    def route(self, question, system, report=None):
+        """One JSON-only intent-routing call. Sends only the question and fixed tool schema."""
+        status = report if report is not None else {}
+        status.update(请求已发送=False, 状态="不满足外发条件")
+        if not self.active:
+            return "", status
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": question},
+        ]
+        if any(self.sensitive(m["content"]) or PRIVATE.search(m["content"]) for m in messages):
+            status["状态"] = "上下文触发隐私隔离"
+            return "", status
+        body = json.dumps(
+            {
+                "model": self.model,
+                "messages": messages,
+                "max_tokens": 320,
+                "thinking": {"type": "disabled"},
+                "response_format": {"type": "json_object"},
+                "stream": False,
+            }
+        ).encode()
+        conn = HTTPSConnection("api.deepseek.com", timeout=min(self.timeout, 30))
+        try:
+            conn.request(
+                "POST",
+                "/chat/completions",
+                body,
+                {"Authorization": "Bearer " + self._key, "Content-Type": "application/json"},
+            )
+            status["请求已发送"] = True
+            response = conn.getresponse()
+            status["状态"] = f"HTTP {response.status}"
+            if response.status != 200:
+                return "", status
+            payload = json.loads(response.read(200_000))
+            choice = payload["choices"][0]
+            usage = payload.get("usage") or {}
+            status["用量"] = {
+                k: usage[k]
+                for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+                if type(usage.get(k)) is int
+            }
+            if choice.get("finish_reason") not in (None, "stop"):
+                status["状态"] = (
+                    "达到生成上限" if choice.get("finish_reason") == "length" else "生成未完成"
+                )
+                return "", status
+            result = choice["message"]["content"]
+            if isinstance(result, str) and not self.sensitive(result) and result.strip():
+                return result.strip(), status
+            status["状态"] = "返回为空或触发敏感内容拦截"
+        except TimeoutError:
+            status["状态"] = "请求超时"
+        except (OSError, HTTPException):
+            status["状态"] = "连接失败"
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+            status["状态"] = "响应格式异常"
+        finally:
+            conn.close()
+        return "", status
+
     def generate(self, question, docs, history, *, allow_free=False, report=None):
         status = report if report is not None else {}
         status.update(请求已发送=False, 状态="不满足外发条件")

@@ -16,6 +16,7 @@ from .builds import build_intent, objective, recommend, wants_overview
 from .diagnostics import TOOL_DEFINITIONS, Run, previews, public_text
 from .dialogue import resolve
 from .evidence import named_graces, overview, retrieve_effects
+from .routing import parse_plan, router_system_prompt, router_tool_lines
 from .search import Index, keywords, terms
 
 SYSTEM_EVIDENCE = (
@@ -219,6 +220,7 @@ class Assistant:
             if topic:
                 q = topic + " " + original
         target = objective(q)
+        overview_flag = wants_overview(q)
         run.add(
             "上下文解析",
             "resolve",
@@ -226,10 +228,68 @@ class Assistant:
             {
                 "实际检索文本": q,
                 "继承主题": q != original,
-                "配装目标": target[0] if target else "未指定",
+                "规则目标": target[0] if target else "未指定",
+                "规则意图": (
+                    "增伤依据"
+                    if (target and overview_flag)
+                    else ("配装试算" if target else "未指定")
+                ),
             },
         )
         match = re.fullmatch(r"(?:词条匹配|模糊查词条|匹配词条)[：:\s]+(.{1,128})", original)
+        planner_requested = bool(
+            source == "all"
+            and not required
+            and not match
+            and (build_intent(q) or (target is not None and overview_flag))
+        )
+        plan_used = None
+        if planner_requested:
+            system = router_system_prompt()
+            status = {}
+            raw = ""
+            if self.remote.active:
+                raw, status = self.remote.route(q, system, report=status)
+            plan = parse_plan(raw) if raw else None
+            if plan:
+                if plan["tool"] in ("build_loadout", "evidence_overview"):
+                    goal = plan["goal"]
+                    if target and target[0] == goal:
+                        style, amulet = plan["style"] or target[1], target[2]
+                    else:
+                        style = plan["style"] or (
+                            "忍者" if goal.startswith(("忍术", "忍具", "幻术")) else "武士"
+                        )
+                        amulet = target[2] if target else True
+                    target = (goal, style, amulet)
+                    overview_flag = plan["tool"] == "evidence_overview"
+                    plan_used = plan
+                elif plan["tool"] == "free_answer" and target is None:
+                    plan_used = plan
+                    overview_flag = False
+            run.planning = {
+                "requested": True,
+                "system": system,
+                "plan": plan,
+                "used": plan_used,
+                "raw": raw,
+                "status": status,
+                "tools": router_tool_lines(),
+            }
+            run.add(
+                "意图路由",
+                "DeepSeek.plan",
+                {"问题": q, "系统提示词": system, "工具定义": router_tool_lines()},
+                {
+                    "状态": status,
+                    "计划": plan or "未得到有效计划，沿用规则解析",
+                    "采用": plan_used or "未采用",
+                    "原始返回": raw[:600],
+                },
+                "完成" if plan else ("未启用" if not self.remote.active else "未采用"),
+            )
+        else:
+            run.planning = {"requested": False}
         evidence_target = bool(
             target
             and not match
@@ -309,7 +369,7 @@ class Assistant:
             info = {"目标": target[0], "风格": target[1], "允许勾玉": target[2]}
             try:
                 ev = retrieve_effects(self.index, q, target, source, run)
-                listing = wants_overview(q)
+                listing = overview_flag
                 requested = named_graces(q, self.gear.graces)
                 if ev.allow_grace and requested:
                     ev.requested = requested
@@ -428,12 +488,23 @@ class Assistant:
             system_text = "本轮未调用生成模型：证据含本机资料、规则或词条表，禁止外发。"
         else:
             system_text = "本轮未调用生成模型：" + (reason or "无需生成")
+        planning = getattr(run, "planning", {}) or {}
+        planner_requested = bool(planning.get("requested"))
+        plan_used = planning.get("used")
+        router_sent = bool((planning.get("status") or {}).get("请求已发送"))
         tool_rows = [
             (
                 f"{t['工具']} ｜ {t['用途']} ｜ 输入：{t['输入']} ｜ 输出：{t['输出']} ｜ "
                 f"约束：{t['约束']} ｜ 本轮 {sum(1 for s in run.steps if s['tool'] == t['工具'])} 次"
             )
             for t in TOOL_DEFINITIONS
+        ]
+        model_tool_rows = [
+            (
+                f"{line} ｜ 随意图路由系统提示词"
+                f"{'发送' if router_sent else '未发送（模型未启用）'} ｜ 本轮调用 {1 if router_sent else 0} 次"
+            )
+            for line in planning.get("tools", [])
         ]
         if use_remote:
             runtime = {
@@ -456,8 +527,24 @@ class Assistant:
             else sum(len(d["body"]) for d in docs)
         )
         run.context = {
-            "系统提示词": system_text,
-            "工具定义": tool_rows,
+            "系统提示词": {
+                "意图路由": (
+                    planning.get("system", "")
+                    if router_sent
+                    else (
+                        "未发送（DeepSeek 未启用或请求未发出）；预案：" + planning.get("system", "")
+                        if planner_requested
+                        else "本轮未调用意图路由（仅规则解析）"
+                    )
+                ),
+                "最终回答": system_text,
+            },
+            "工具定义": {
+                "模型路由工具（随意图路由系统提示词发送）": (
+                    model_tool_rows if planner_requested else "本轮未发送（未触发意图路由）"
+                ),
+                "本机执行工具（不发送给模型）": tool_rows,
+            },
             "历史检索": {
                 "窗口上限": remote.history,
                 "同主题预留槽位": 1 if remote.history > 1 else 0,
@@ -465,6 +552,7 @@ class Assistant:
                 "载入轮数": len(history),
                 "同主题召回": recall,
                 "发送给模型的历史轮数": len(sent),
+                "意图路由发送历史轮数": 0 if planner_requested else "未调用",
             },
             "预留缓冲": {
                 "历史窗口": (
@@ -480,6 +568,17 @@ class Assistant:
                 },
                 "历史回答截断": "远端 1000 字 / 本机 800 字",
                 "单条资料正文截断": "远端 1100 字",
+                "意图路由预留": (
+                    {
+                        "输出上限": 320,
+                        "思考强度": "disabled",
+                        "超时秒数": min(remote.timeout, 30),
+                        "发送历史轮数": 0,
+                        "实际发送": router_sent,
+                    }
+                    if planner_requested
+                    else "未调用"
+                ),
                 "生成预留": runtime,
             },
         }
@@ -491,7 +590,11 @@ class Assistant:
             else "仅使用 Wiki 证据"
         )
         if build_miss and free and not reason:
-            route_note = "未识别本地配装目标，交由模型基于问题推理；不发送本机资料"
+            route_note = (
+                "意图路由选择 free_answer；转由模型基于问题推理，不发送本机资料"
+                if plan_used
+                else "未识别本地配装目标，交由模型基于问题推理；不发送本机资料"
+            )
         run.add(
             "模型路由",
             "context",
@@ -500,11 +603,12 @@ class Assistant:
                 "本地模型": bool(self.model),
                 "证据数": len(docs),
                 "回答限制": "不得编造游戏数值或来源" if free else "依据资料回答并标注引用",
-                "系统提示词": system_text,
+                "最终回答系统提示词": system_text,
             },
             {
                 "路径": model,
                 "说明": route_note,
+                "意图路由": plan_used or ("本轮未调用" if not planner_requested else "未采用"),
                 "历史检索": run.context["历史检索"],
                 "预留缓冲": run.context["预留缓冲"],
                 "生成上下文": [
@@ -602,6 +706,12 @@ class Assistant:
         trace = []
         if q != original:
             trace.append("追问主题 · " + q.removesuffix(original).strip())
+        if planning.get("used"):
+            used = planning["used"]
+            label = used.get("goal") or (
+                "自由回答" if used["tool"] == "free_answer" else used["tool"]
+            )
+            trace.append(f"意图路由 · DeepSeek 选择 {used['tool']}（{label}）")
         if docs:
             trace.append("匹配资料 · " + "、".join(d["section"] or d["title"] for d in docs))
             if any(d["source"] == "catalog" for d in docs):
