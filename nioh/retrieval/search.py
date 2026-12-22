@@ -28,10 +28,27 @@ class Index:
     def __init__(self, docs):
         self.docs = docs
         self.lists = defaultdict(SkipList)
+        self.names = set()
         for i, d in enumerate(docs):
+            if "item" in d:
+                for name in {d["item"], d["attrs"].get("套装", "")} - {""}:
+                    self.names.add(name)
+                    self.lists["#" + name].append(i)
             text = " ".join([d["title"], d["section"], d["body"]])
             for term in set(terms(text)) | {"@" + d["source"]}:
                 self.lists[term].append(i)
+
+    def entities(self, question):
+        matches = [
+            name
+            for name in self.names
+            if name in question
+            and (len(name) > 1 or name == question.strip() or "守护灵" in question)
+        ]
+        return sorted(
+            (name for name in matches if not any(name != s and name in s for s in matches)),
+            key=question.index,
+        )
 
     def search(self, question, source="all", required=(), limit=4):
         q = keywords(question)
@@ -42,6 +59,30 @@ class Index:
         if any(t not in self.lists for t in filters):
             return []
         base = [self.lists[t] for t in sorted(filters)]
+        names = self.entities(question)
+        if names and source != "local":
+            rows = []
+            for pos, name in enumerate(names):
+                for i in intersect([self.lists["#" + name], *base]):
+                    d = self.docs[i]
+                    if not all(
+                        w.lower() in " ".join([d["title"], d["section"], d["body"]]).lower()
+                        for w in required
+                    ):
+                        continue
+                    group = d["group"]
+                    rest = question.replace(name, "")
+                    priority = len(group) if group in rest else 0
+                    if group.startswith(("武士", "忍者")) and group[:2] in rest:
+                        priority += 2
+                    if group.startswith("忍") and "忍者" in rest:
+                        priority += 1
+                    rows.append((pos, -priority, i))
+            if not rows:
+                return []
+            best = {pos: min(v for p, v, i in rows if p == pos) for pos, _, _ in rows}
+            ids = dict.fromkeys(i for pos, v, i in sorted(rows) if v == best[pos])
+            return [self.docs[i] for i in list(ids)[:limit]]
         scores = defaultdict(float)
         hits = defaultdict(int)
         for term in sorted(tokens):

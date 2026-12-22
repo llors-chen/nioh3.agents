@@ -1,0 +1,7 @@
+# 仅填非敏感选项。密钥单独写入同目录的 deepseek.key，单行纯文本。
+# auto 在存在密钥时启用 DeepSeek，无密钥时使用本地模式。offline 禁止外部调用。
+mode = "auto"
+model = "deepseek-flash"
+timeout_seconds = 45
+max_tokens = 1200
+history_turns = 6

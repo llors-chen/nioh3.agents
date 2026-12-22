@@ -9,6 +9,8 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
 from ..knowledge.graph import Graph
+from ..models.deepseek import PRIVATE, DeepSeek
+from .dialogue import resolve
 from .search import Index, keywords, terms
 
 PROMPT = ChatPromptTemplate.from_messages(
@@ -35,7 +37,47 @@ def ollama(prompt, model):
         return json.load(response)["response"].strip()
 
 
+def equipment_answer(question, docs):
+    question = question.translate(str.maketrans("二三四五六七八九", "23456789"))
+    question = re.sub(r"(\d)\s*件(?:套)?", r"\1件效果", question)
+    fields = [
+        "崩解",
+        "接招",
+        "参考能力值",
+        "工法书",
+        "重量",
+        "坚忍度",
+        "特殊效果需求",
+        "初期词条",
+        "固有词条",
+        "入手方法",
+        "守护灵技",
+        "套装",
+    ]
+    fields.extend(f"{n}件效果" for n in range(2, 10))
+    selected = [field for field in fields if field in question]
+    lines = []
+    for i, d in enumerate(docs, 1):
+        attrs = d["attrs"]
+        wanted = selected.copy()
+        if "属性" in question and "属性" in attrs:
+            wanted.append("属性")
+        if "词条" in question:
+            wanted.append("初期词条" if "初期词条" in attrs else "固有词条")
+        if "获得" in question or "怎么拿" in question or "获取" in question:
+            wanted.append("入手方法" if "入手方法" in attrs else "工法书")
+        if "套装" in wanted and not any("件效果" in k for k in wanted):
+            wanted.extend(k for k in attrs if "件效果" in k)
+        if not wanted:
+            wanted = [k for k in attrs if k != "备注"]
+        facts = "；".join(f"{k}：{attrs.get(k, '资料未列出')}" for k in dict.fromkeys(wanted))
+        lines.append(f"【{d['section']}】{facts or '资料未列出所问属性'} [{i}]")
+    return "\n\n".join(lines)
+
+
 def extract(question, docs):
+    if all("item" in d for d in docs):
+        return equipment_answer(question, docs)
     keys = set(terms(keywords(question)))
     lines = []
     seen = set()
@@ -62,10 +104,11 @@ def extract(question, docs):
 
 
 class Assistant:
-    def __init__(self, data):
+    def __init__(self, data, remote=None):
         docs = data["docs"]
         self.index = Index(docs)
         self.graph = Graph(docs)
+        self.remote = remote or DeepSeek()
         self.model = os.getenv("NIOH_OLLAMA_MODEL", "")
         self.stats = {
             "updated": data["updated"],
@@ -73,25 +116,45 @@ class Assistant:
             "relations": len(self.graph.edges),
             "pages": len({d["title"] for d in docs if d["source"] == "wiki"}),
             "folders": sum(d["source"] == "local" for d in docs),
-            "model": self.model,
+            "model": self.remote.model if self.remote.active else ("Ollama" if self.model else ""),
+            "equipment": sum("item" in d for d in docs),
+            "history_turns": self.remote.history,
         }
         self.chain = RunnableLambda(self.retrieve) | RunnableLambda(self.answer)
 
     def retrieve(self, params):
+        params = params.copy()
+        history = params.pop("history", [])
+        original = params["question"]
+        params["question"] = resolve(self.index, original, history)
         docs = self.index.search(**params)
-        return params["question"], docs
+        return params["question"], docs, history, original
 
     def answer(self, pair):
-        q, docs = pair
+        q, docs, history, original = pair
         mode = "资料摘答"
         if not docs:
             text = "现有资料没有足够依据。试试具体的招式、装备名或目录名，也可以放宽来源筛选。"
         else:
             text = extract(q, docs)
-            if self.model:
+            if (
+                self.remote.active
+                and all(d["source"] == "wiki" for d in docs)
+                and not PRIVATE.search(q)
+                and not (history and history[-1]["local"] and q != original)
+            ):
+                answer = self.remote.generate(q, docs, history)
+                if answer:
+                    mode = "DeepSeek"
+                    text = answer
+                else:
+                    mode = "外部模型不可用 · 资料摘答"
+            elif self.model:
                 context = "\n".join(
                     f"[{i}] {d['section']} {d['body']}" for i, d in enumerate(docs, 1)
                 )
+                prior = "\n".join(t["question"] + "\n" + t["answer"][:800] for t in history)
+                context = "历史对话：\n" + prior + "\n本轮资料：\n" + context
                 try:
                     answer = ollama(PROMPT.invoke({"question": q, "context": context}), self.model)
                     if answer:
@@ -99,4 +162,6 @@ class Assistant:
                         text = answer
                 except (OSError, ValueError, KeyError):
                     mode = "模型不可用 · 资料摘答"
+        if self.remote.sensitive(text):
+            text = "回答可能包含敏感信息，已拦截。"
         return {"answer": text, "mode": mode, "sources": docs}
