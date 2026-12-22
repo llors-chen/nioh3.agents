@@ -112,11 +112,27 @@ def test_chat(site, width):
             page.locator("article p").filter(has_text=part).first.wait_for()
         page.locator(".trace summary").last.click()
         assert "追问主题" in page.locator(".trace").last.inner_text()
+        page.locator(".inspect").first.click()
+        assert page.locator("#debugTurn").input_value() == "0"
+        assert (
+            page.locator("#debugPanel").is_visible() and not page.locator("#history").is_visible()
+        )
+        page.get_by_role("button", name="展开全部").click()
+        page.locator(".debugField pre").filter(has_text="幻刃的崩解").first.wait_for()
+        assert "Index.search" in page.locator("#debugBody").inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator("#debugTurn").select_option("1")
+        page.locator("#toAnswer").click()
+        assert page.locator("#history").is_visible()
         assert page.locator(".answer h3").last.inner_text().startswith("幻刃")
         assert page.locator(".answer li strong").last.inner_text() == "接招"
         page.reload()
         page.locator("article p").filter(has_text="31").first.wait_for()
         assert not page.locator(".trace").count()
+        page.locator("#debugTab").click()
+        assert page.locator("#debugTurn option").count() == 2
+        assert page.locator(".stage").count() >= 5
+        page.locator("#chat").click()
         assert page.locator(".answer li strong").last.inner_text() == "接招"
         page.evaluate(
             """text => renderAnswer(document.getElementById('history'), text)""",
@@ -135,13 +151,19 @@ def test_chat(site, width):
         page.once("dialog", lambda d: d.accept())
         page.locator("#forget").click()
         page.locator("#welcome").wait_for()
+        page.locator("#debugTab").click()
+        assert not page.locator(".stage").count()
+        page.locator("#chat").click()
         page.locator("#reset").click()
         dummy = "sk-" + "z" * 24
         page.locator("#question").fill(dummy)
         page.locator("#question").press("Enter")
         assert dummy not in page.locator("#history").inner_text()
         page.locator("#reset").click()
+        page.locator("#source").select_option("free")
+        assert page.locator("#required").is_disabled()
         page.locator("#source").select_option("local")
+        assert page.locator("#required").is_enabled()
         page.locator("#question").fill("琢技")
         page.locator("#question").press("Enter")
         page.get_by_text("现有资料没有足够依据", exact=False).wait_for()

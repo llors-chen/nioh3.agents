@@ -1,6 +1,6 @@
 [project]
 name = "nioh3-agents"
-version = "0.5.0"
+version = "0.6.0"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "langchain>=1.0,<2",

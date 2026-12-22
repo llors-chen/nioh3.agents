@@ -1,10 +1,10 @@
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
+from time import perf_counter
 from urllib.parse import parse_qs, urlsplit
 
 from ..knowledge import store
-from ..knowledge.loadout import Loadout
 from ..models.deepseek import DeepSeek
 from ..recognition.screenshot import MAX_BYTES, recognize
 from ..retrieval.chain import Assistant
@@ -14,6 +14,7 @@ ASSETS = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
+    "/debug.js": ("debug.js", "text/javascript"),
     "/gear.js": ("gear.js", "text/javascript"),
     "/editor.js": ("editor.js", "text/javascript"),
     "/hills.svg": ("hills.svg", "image/svg+xml"),
@@ -22,7 +23,7 @@ ASSETS = {
 
 def create(assistant, port=8733, reload_config=False, database=":memory:"):
     sessions = Sessions(assistant.remote.history, database)
-    gear = Loadout(assistant.index.docs)
+    gear = assistant.gear
     config_lock = Lock()
 
     def refresh():
@@ -165,7 +166,8 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
                 if (
                     not isinstance(q, str)
                     or not 0 < len(q.strip()) <= 500
-                    or source not in ("all", "wiki", "local", "catalog")
+                    or source not in ("all", "wiki", "local", "catalog", "free")
+                    or (source == "free" and (required or self.path != "/api/ask"))
                     or not isinstance(required, list)
                     or len(required) > 8
                     or not all(isinstance(s, str) and 0 < len(s) <= 60 for s in required)
@@ -178,8 +180,12 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
             params = {"question": q.strip(), "source": source, "required": required}
             if self.path == "/api/search":
                 return self.reply(assistant.index.search(**params))
+            started = perf_counter()
             token, history = sessions.read(token, q)
-            result = assistant.chain.invoke({**params, "history": history})
+            read_ms = round((perf_counter() - started) * 1000, 3)
+            result = assistant.chain.invoke(
+                {**params, "history": history, "started": started, "read_ms": read_ms}
+            )
             if assistant.remote.sensitive(json.dumps(result, ensure_ascii=False)):
                 return self.reply({}, 422)
             sessions.append(token, history, q.strip(), result)
