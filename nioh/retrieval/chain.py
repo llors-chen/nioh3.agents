@@ -9,8 +9,11 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
 from ..knowledge.graph import Graph
+from ..knowledge.loadout import Loadout
 from ..knowledge.rolls import RollBook
 from ..models.deepseek import ANSWER_STYLE, PRIVATE, DeepSeek
+from .builds import objective, recommend
+from .diagnostics import Run, previews, public_text
 from .dialogue import resolve
 from .search import Index, keywords, terms
 
@@ -26,6 +29,11 @@ PROMPT = ChatPromptTemplate.from_messages(
         ("human", "资料：\n{context}\n问题：{question}"),
     ]
 )
+
+
+def valid_refs(text, count):
+    refs = re.findall(r"\[(\d+)\]", text)
+    return bool(refs) == bool(count) and all(len(n) <= 3 and 1 <= int(n) <= count for n in refs)
 
 
 def ollama(prompt, model):
@@ -131,6 +139,8 @@ class Assistant:
         docs = data["docs"]
         self.index = Index(docs)
         self.graph = Graph(docs)
+        self.gear = Loadout(docs)
+        self.set_docs = [d for d in docs if "members" in d]
         self.rolls = RollBook(d for d in docs if "affix" in d)
         self.remote = remote or DeepSeek()
         self.model = os.getenv("NIOH_OLLAMA_MODEL", "")
@@ -151,64 +161,286 @@ class Assistant:
 
     def retrieve(self, params):
         params = params.copy()
-        history = params.pop("history", [])
+        run = Run(self.remote, params.pop("started", None))
+        history = params.pop("history", [])[-run.remote.history :]
+        read_ms = params.pop("read_ms", None)
         original = params["question"]
+        source = params.get("source", "all")
+        required = params.get("required", [])
+        run.add(
+            "输入与记忆",
+            "Sessions.read",
+            {
+                "用户输入": original,
+                "来源": source,
+                "必含词": required,
+                "记忆上限": run.remote.history,
+            },
+            {
+                "读取轮数": len(history),
+                "记忆读取毫秒": read_ms,
+                "上下文": [
+                    {
+                        "问题": t["question"],
+                        "回答": t["answer"][:1000],
+                        "可外发": t.get("public", False),
+                    }
+                    if not t.get("local")
+                    else "本机记录已隔离"
+                    for t in history
+                ],
+            },
+        )
+        q = original if source == "free" else resolve(self.index, original, history)
+        if (
+            source != "free"
+            and history
+            and history[-1].get("mode") == "配装试算"
+            and re.search("勾玉|换成武士|换成忍者", original)
+            and not objective(original)
+        ):
+            topic = next(
+                (t["question"] for t in reversed(history) if objective(t["question"])), None
+            )
+            if topic:
+                q = topic + " " + original
+        target = objective(q)
+        run.add(
+            "上下文解析",
+            "resolve",
+            {"原问题": original},
+            {
+                "实际检索文本": q,
+                "继承主题": q != original,
+                "配装目标": target[0] if target else "未指定",
+            },
+        )
         match = re.fullmatch(r"(?:词条匹配|模糊查词条|匹配词条)[：:\s]+(.{1,128})", original)
-        if match and params.get("source", "all") in ("all", "catalog"):
+        if source == "free":
+            docs = []
+            run.add(
+                "知识检索",
+                "Index.search",
+                {"来源": "自由问答"},
+                "已选择自由问答，不执行检索或配装试算",
+                "跳过",
+            )
+        elif match and source in ("all", "catalog"):
             candidates = self.rolls.match(match[1], "")["candidates"]
             docs = []
             for c in candidates:
                 d = self.rolls.records[c["key"]][0]
-                if all(t in d["body"] for t in params.get("required", [])):
+                if all(t in d["body"] for t in required):
                     note = ""
                     if any(ch.isdigit() for ch in match[1]):
                         note = " · 数值符合" if c["fit"] else " · 数值待核对"
                     docs.append({**d, "match_score": c["score"], "value_note": note})
-            return original, docs[:4], history, original
-        params["question"] = resolve(self.index, original, history)
-        docs = self.index.search(**params)
-        return params["question"], docs, history, original
+            docs = docs[:4]
+            run.add(
+                "词条检索",
+                "RollBook.match",
+                {"文字": match[1], "必含词": required},
+                {"候选": previews(docs), "相似度": [d["match_score"] for d in docs]},
+            )
+        else:
+            params["question"] = q
+            docs = self.index.search(**params)
+            run.add(
+                "知识检索",
+                "Index.search",
+                params,
+                {"命中数": len(docs), "返回": previews(docs)},
+                "完成" if docs else "未命中",
+            )
+        plan = ""
+        if target and source in ("all", "catalog") and not required:
+            run.corrections = int(not docs)
+            info = {"目标": target[0], "风格": target[1], "允许勾玉": target[2]}
+            try:
+                trial = recommend(self.gear, self.set_docs, target, run)
+                if trial:
+                    plan, docs, details = trial
+                    run.add(
+                        "配装复核",
+                        "Loadout.evaluate",
+                        {"风格": target[1], "装备": details.pop("复核输入")},
+                        details,
+                        "已复核",
+                    )
+                else:
+                    run.add("配装复核", "recommend", info, "没有可验证的同名百分比加成", "未命中")
+            except (ValueError, KeyError, TypeError):
+                run.fallback = "配装未通过复核，撤销试算并保留原始检索结果"
+                run.add("配装复核", "recommend → Loadout.evaluate", info, run.fallback, "回退")
+        elif not docs and not match and source != "free":
+            short = re.sub(
+                r"^(?:请问|请|帮我|给我|我想知道|能不能|能否|推荐|介绍一下|告诉我|如何|怎么|提高|提升|最大化|一套|能让|关于|一下)+|(?:的配装|最大化|怎么配|有哪些|是什么|[呢吗？?。])+$",
+                "",
+                original.strip(),
+            ).replace("忍术输出", "忍术伤害")
+            short = target[0] if target else short
+            if short and short != q and len(short) >= 2 and (q == original or target):
+                run.corrections = 1
+                retry = {**params, "question": short}
+                docs = self.index.search(**retry)
+                run.add(
+                    "改写复查",
+                    "Index.search",
+                    retry,
+                    {"命中数": len(docs), "返回": previews(docs)},
+                    "已修正" if docs else "未命中",
+                )
+        free = not required and (
+            source == "free" or (not docs and source == "all" and not match and not run.fallback)
+        )
+        return run, q, docs, history, original, plan, free, source
 
     def answer(self, pair):
-        q, docs, history, original = pair
-        mode = "资料摘答"
-        if not docs:
-            text = "现有资料没有足够依据。试试具体的招式、装备名或目录名，也可以放宽来源筛选。"
-        else:
+        run, q, docs, history, original, plan, free, source = pair
+        remote = run.remote
+        mode = "配装试算" if plan else "资料摘答"
+        reason = ""
+        if plan:
+            text = plan
+        elif docs:
             text = extract(q, docs)
-            if (
-                self.remote.active
-                and all(d["source"] == "wiki" for d in docs)
-                and not PRIVATE.search(q)
-                and not (history and history[-1]["local"] and q != original)
-            ):
-                answer = self.remote.generate(q, docs, history)
-                if answer:
-                    mode = "DeepSeek"
-                    text = answer
-                else:
-                    mode = "外部模型不可用 · 资料摘答"
-            elif self.model:
+        else:
+            text = "自由问答未完成。" if source == "free" else "现有资料没有足够依据。"
+            if free and not remote.active and not self.model:
+                text += " 当前未启用生成模型。可在本机配置 DeepSeek，或直接查询装备名、套装和词条。"
+            elif not free:
+                text += " 请核对来源、必含词或词条名称。"
+        private = bool(
+            PRIVATE.search(q)
+            or source == "local"
+            or (history and history[-1]["local"] and (q != original or (free and source != "free")))
+        )
+        if plan:
+            reason = "已用本机目录试算，结果不外发"
+        elif private:
+            reason = "本机请求或私有上下文，禁止外发"
+        elif not docs and not free:
+            reason = "筛选条件或专用查询无命中，不放宽限制"
+        elif any(d["source"] != "wiki" for d in docs):
+            reason = "含本机资料、规则或词条表，禁止外发"
+        elif not remote.active:
+            reason = "DeepSeek 未启用"
+        if private and not docs:
+            text = "当前问题或上下文涉及本机信息，已阻止外发。现有资料没有足够依据。"
+        use_remote = not reason
+        use_local = not use_remote and self.model and not plan and (docs or free)
+        model = "DeepSeek" if use_remote else "Ollama" if use_local else "本机处理"
+        sent = (
+            [t for t in history if not t.get("local") and t.get("public")]
+            if use_remote
+            else (history if use_local else [])
+        )
+        run.add(
+            "模型路由",
+            "context",
+            {
+                "生成模型": remote.model if remote.active else "未启用 DeepSeek",
+                "本地模型": bool(self.model),
+                "证据数": len(docs),
+                "回答限制": "不得编造游戏数值或来源" if free else "依据资料回答并标注引用",
+            },
+            {
+                "路径": model,
+                "说明": reason
+                or (
+                    "用户选择自由问答"
+                    if source == "free"
+                    else "无匹配，允许自由对话"
+                    if free
+                    else "仅使用 Wiki 证据"
+                ),
+                "生成上下文": [
+                    {"问题": t["question"], "回答": t["answer"][: 1000 if use_remote else 800]}
+                    if not t.get("local")
+                    else "本机记录已隔离"
+                    for t in sent
+                ],
+                "证据": previews(docs) if use_remote or use_local else [],
+            },
+        )
+        if use_remote or use_local:
+            status = {}
+            answer = ""
+            if use_remote:
+                answer = remote.generate(q, docs, sent, allow_free=free, report=status)
+            else:
                 context = "\n".join(
                     f"[{i}] {d['section']} {d['body']}" for i, d in enumerate(docs, 1)
                 )
-                prior = "\n".join(t["question"] + "\n" + t["answer"][:800] for t in history)
+                prior = "\n".join(t["question"] + "\n" + t["answer"][:800] for t in sent)
                 context = "历史对话：\n" + prior + "\n本轮资料：\n" + context
+                prompt = (
+                    PROMPT
+                    if docs
+                    else ChatPromptTemplate.from_messages(
+                        [
+                            (
+                                "system",
+                                "可自由对话。没有本轮证据，不编造游戏数据或引用。" + ANSWER_STYLE,
+                            ),
+                            ("human", "{context}\n问题：{question}"),
+                        ]
+                    )
+                )
                 try:
-                    answer = ollama(PROMPT.invoke({"question": q, "context": context}), self.model)
-                    if answer:
-                        mode = "本地模型"
-                        text = answer
-                except (OSError, ValueError, KeyError):
-                    mode = "模型不可用 · 资料摘答"
-        text = re.sub(
-            r"<think>.*?(?:</think>|$)", "", text, flags=re.IGNORECASE | re.DOTALL
-        ).strip()
-        if not text:
-            text = extract(q, docs) if docs else "资料不足"
-            mode = "资料摘答"
-        if self.remote.sensitive(text):
+                    answer = ollama(prompt.invoke({"question": q, "context": context}), self.model)
+                    status["状态"] = "已响应"
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    status["状态"] = "本地模型不可用"
+            answer = public_text(answer)
+            failure = ""
+            if not answer or remote.sensitive(answer):
+                failure = status.get("状态", "响应为空或敏感内容拦截")
+                if failure in ("HTTP 200", "已响应"):
+                    failure = "缺少可展示的最终回答"
+            elif not valid_refs(answer, len(docs)):
+                failure = "引用缺失或编号越界"
+            status["返回"] = answer if not failure else "已丢弃"
+            run.add(
+                "模型调用",
+                model,
+                {
+                    "问题": q,
+                    "超时秒数": remote.timeout if use_remote else 45,
+                    "思考强度": remote.effort if use_remote else "本地配置",
+                    "生成上限": remote.max_tokens if use_remote else "本地配置",
+                    "历史轮数": len(sent),
+                },
+                status,
+                "回退" if failure else "完成",
+            )
+            if failure:
+                run.fallback = failure + ("，恢复本机摘答" if docs else "，停止生成并说明缺口")
+                mode = "模型不可用 · 资料摘答"
+                if not docs:
+                    text += f" {model} 未能生成可用回答，可在调试页查看原因。"
+            else:
+                text = answer
+                mode = ("DeepSeek" if use_remote else "本地模型") + (
+                    " · 自由问答（无资料引用）" if free else ""
+                )
+        else:
+            run.add("模型调用", "generate", {}, reason, "跳过")
+        text = public_text(text) or "资料不足"
+        if remote.sensitive(text):
             text = "回答可能包含敏感信息，已拦截。"
+        run.add(
+            "校验与交付",
+            "validate",
+            {"可引用来源数": len(docs)},
+            {
+                "引用编号": re.findall(r"\[(\d+)\]", text),
+                "处理方式": mode,
+                "最终回答": text,
+                "回退": run.fallback or "未触发",
+            },
+            "回退" if run.fallback else "完成",
+        )
         trace = []
         if q != original:
             trace.append("追问主题 · " + q.removesuffix(original).strip())
@@ -219,6 +451,12 @@ class Assistant:
             if any("套装" in d.get("attrs", {}) for d in docs):
                 trace.append("套装效果按标注件数区分，具体激活状态请在配装页核对")
         else:
-            trace.append("未找到足够资料")
+            trace.append("无本轮资料引用" if free else "未找到足够资料")
         trace.append("回答方式 · " + mode)
-        return {"answer": text, "mode": mode, "sources": docs, "trace": trace}
+        return {
+            "answer": text,
+            "mode": mode,
+            "sources": docs,
+            "trace": trace,
+            "debug": run.finish(mode),
+        }

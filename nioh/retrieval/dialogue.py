@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import sqlite3
+from collections import OrderedDict
 from threading import Lock
 
 from ..models.deepseek import PRIVATE
@@ -16,6 +17,7 @@ FOLLOW = re.compile(
 class Sessions:
     def __init__(self, limit, path=":memory:"):
         self.limit = limit
+        self.diagnostics = OrderedDict()
         self.lock = Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("PRAGMA secure_delete=ON")
@@ -50,9 +52,9 @@ class Sessions:
     def history(self, token, preview=False):
         with self.lock:
             return [
-                json.loads(r[0])
+                {**json.loads(r[0]), **({} if preview else self.diagnostics.get((token, r[1]), {}))}
                 for r in self.db.execute(
-                    "SELECT data FROM turns WHERE token=? ORDER BY id"
+                    "SELECT data,id FROM turns WHERE token=? ORDER BY id"
                     + (" LIMIT 1" if preview else ""),
                     (token,),
                 )
@@ -61,12 +63,15 @@ class Sessions:
     def clear(self, token):
         with self.lock, self.db:
             self.db.execute("DELETE FROM turns WHERE token=?", (token,))
+            for k in list(self.diagnostics):
+                if k[0] == token:
+                    del self.diagnostics[k]
 
     def append(self, token, history, question, result):
         docs = result["sources"]
         focus = docs[0]["section"] or docs[0]["title"] if docs else ""
         public = (
-            bool(docs)
+            (bool(docs) or result.get("mode", "").startswith("DeepSeek · 自由问答"))
             and all(d["source"] == "wiki" for d in docs)
             and not PRIVATE.search(question)
             and not (history and history[-1]["local"] and FOLLOW.search(question))
@@ -84,10 +89,14 @@ class Sessions:
             ],
         }
         with self.lock, self.db:
-            self.db.execute(
+            cursor = self.db.execute(
                 "INSERT INTO turns(token,data) VALUES(?,?)",
                 (token, json.dumps(turn, ensure_ascii=False)),
             )
+            if "debug" in result:
+                self.diagnostics[token, cursor.lastrowid] = {"debug": result["debug"]}
+                if len(self.diagnostics) > 60:
+                    self.diagnostics.popitem(last=False)
 
 
 def resolve(index, question, history):

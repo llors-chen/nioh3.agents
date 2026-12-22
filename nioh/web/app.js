@@ -35,6 +35,8 @@ api('status').then(s => {
   if (s.equipment) $('term').value = '大天狗正家'
 }).catch(err => $('status').textContent = err.message || '本地服务不可用')
 function tab(graph) {
+  $('debugPanel').hidden=true
+  $('debugTab').classList.remove('active')
   $('gear').hidden = true
   $('gearTab').classList.remove('active')
   $('memory').hidden = graph
@@ -53,7 +55,9 @@ $('reset').onclick = () => {
   $('threads').value = ''
   $('forget').hidden = true
   $('history').replaceChildren()
+  resetDiagnostics()
   $('ask').reset()
+  $('source').onchange()
   tab(false)
   $('question').focus()
 }
@@ -96,11 +100,16 @@ for (const button of $('examples').children) button.onclick = () => {
   $('question').value = button.textContent
   $('ask').requestSubmit()
 }
+$('source').onchange=()=>{
+  const free=$('source').value==='free'
+  $('required').disabled=free
+  $('required').placeholder=free?'不检索本地资料':'必含词，空格分隔'
+}
 $('ask').onsubmit = async e => {
   e.preventDefault()
   const question = $('question').value.trim()
   if (!question || $('send').disabled) return
-  const data = {question, session, source: $('source').value, required: $('required').value.split(/\s+/).filter(Boolean)}
+  const data = {question, session, source: $('source').value, required: $('required').disabled ? [] : $('required').value.split(/\s+/).filter(Boolean)}
   if (secret.test(question) || secret.test($('required').value)) {
     $('question').value = $('required').value = ''
     add($('history'),'article',warning)
@@ -118,7 +127,7 @@ $('ask').onsubmit = async e => {
     if (!result.isConnected) return
     session = r.session
     bubble.textContent = question
-    renderTurn(result,r)
+    renderTurn(result,r,question)
     const threads = saved()
     if (!threads.includes(session)) threads.unshift(session)
     localStorage.setItem('nioh.threads',JSON.stringify(threads))
@@ -191,9 +200,10 @@ function renderAnswer(result, answer) {
   }
 }
 
-function renderTurn(result,r) {
+function renderTurn(result,r,question=r.question) {
   result.textContent = ''
   add(result,'small',r.mode)
+  registerDiagnostic(result,question,r.debug)
   renderAnswer(result,r.answer)
   if (r.trace) {
     const trace = add(result,'details','','trace')
@@ -230,13 +240,15 @@ async function restore(token) {
   if (!rows.length) return $('reset').click()
   localStorage.setItem('nioh.current',session)
   $('history').replaceChildren()
+  resetDiagnostics()
   for (const turn of rows) {
     add($('history'),'p',turn.question,'me')
     renderTurn(add($('history'),'article',''),turn)
   }
   $('welcome').hidden=$('examples').hidden=true
   $('forget').hidden=false
-  $('history').lastChild.scrollIntoView({block:'nearest'})
+  if(!$('debugPanel').hidden) showDiagnostic()
+  else $('history').lastChild.scrollIntoView({block:'nearest'})
 }
 $('threads').onchange=()=>restore($('threads').value)
 $('forget').onclick=async () => {
@@ -248,11 +260,12 @@ $('forget').onclick=async () => {
   await listThreads()
 }
 const initial=localStorage.getItem('nioh.current')
-if (saved().length) {
+window.addEventListener('DOMContentLoaded',()=>{
+  if(!saved().length) return
   listThreads().then(() => {
     if (initial && !session && !$('history').childElementCount) {
       $('threads').value=initial
       return restore(initial)
     }
   }).catch(()=> $('status').textContent='历史读取失败，请刷新重试')
-}
+})
