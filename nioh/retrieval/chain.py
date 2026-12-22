@@ -427,7 +427,7 @@ class Assistant:
         run, q, docs, history, original, plan, free, source = pair
         remote = run.remote
         build_miss = not plan and objective(q) is None and build_intent(q)
-        mode = ("配装试算" if "### 核心装备" in plan else "增伤依据") if plan else "资料摘答"
+        mode = ("配装试算" if "### 分部位配装" in plan else "增伤依据") if plan else "资料摘答"
         reason = ""
         if plan:
             text = plan

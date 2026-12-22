@@ -220,44 +220,6 @@ def verify(gear, ev, goal, style, winner, cite):
     )
     if checked != score or (goal in ("忍术伤害", POWER) and points != power):
         raise ValueError("复核不一致")
-    rows = []
-    notes = []
-    for entry in result["entries"]:
-        s = entry["slot"]
-        effects = []
-        if s in picks and "套装" not in picks[s]["attrs"]:
-            effects.append(entry["effect"] + " " + cite(picks[s]))
-        if entry["set"]:
-            doc = next(d for d in ev.graces + ev.sets if d["item"] == entry["set"])
-            effects.append(("恩宠 · " if entry["grace"] else "") + entry["set"] + " " + cite(doc))
-        item = entry["item"] if s in picks else "任意合规散件"
-        rows.append(f"| {s} | {item} | {' / '.join(effects)} |")
-    for row in result["totals"]:
-        if row["name"] == goal and row["sum"].endswith("%"):
-            notes.append(f"- 固定词条 **+{row['sum']}**")
-    for group in result["sets"]:
-        if (
-            group["kind"] == "恩宠"
-            and group["name"] in ev.requested
-            and not any(t["active"] for t in group["tiers"])
-        ):
-            notes.append(
-                f"- {group['name']}恩宠实穿 {group['count']} 件，仅为满足指定恩宠，未触发门槛效果"
-            )
-        if group["kind"] == "恩宠" and power:
-            for t in group["tiers"]:
-                if t["active"] and POWER in dict(tier_values(t["effect"])):
-                    notes.append(
-                        f"- {group['name']}恩宠实穿 {group['count']} 件，触发 {t['pieces']} 件威力效果"
-                    )
-        for tier in group["tiers"]:
-            v = percent(tier["effect"], goal)
-            if v and tier["active"]:
-                notes.append(
-                    f"- {group['name']}实穿 {group['count']} 件，触发 {tier['pieces']} 件效果 **+{v}%**"
-                )
-    if result["reduction"]:
-        notes.append("- 八尺琼勾玉使各组门槛降低 1 件，减免不叠加")
     info = {
         "复核输入": choices,
         "门槛": result["sets"],
@@ -266,7 +228,119 @@ def verify(gear, ev, goal, style, winner, cite):
         "同名加总": f"{checked}%",
         "忍术威力点数": str(power),
     }
-    return rows, notes, info
+    return result, picks, info
+
+
+def _grace_requirement(result, ev):
+    graces = [g for g in result["sets"] if g["kind"] == "恩宠"]
+    if not graces:
+        return "**恩宠需求**：无（本方案不指定恩宠；空余部位可自由搭配）"
+    parts = []
+    for group in graces:
+        active = [t["pieces"] for t in group["tiers"] if t["active"]]
+        line = f"**{group['name']}**（实穿 {group['count']} 件"
+        if result["reduction"]:
+            line += f"；八尺琼勾玉减免 1 后计 {group['count'] + 1} 件"
+        if active:
+            line += f"；触发 {max(active)} 件效果）"
+        else:
+            line += "；未触发门槛，仅满足指定恩宠）"
+        parts.append(line)
+    return "**恩宠需求**：" + "；".join(parts)
+
+
+def format_plan(result, picks, ev, goal, cite):
+    """Render all ten slots first, then list set, grace and other bonuses separately."""
+    rows = []
+    for slot in SLOTS:
+        entry = next((e for e in result["entries"] if e["slot"] == slot), None)
+        if not entry:
+            rows.append(f"| {slot} | 可自由搭配 | — | 无 | — |")
+            continue
+        pick = picks.get(slot)
+        item = entry["item"] if pick else "任意合规散件"
+        if slot == "副武器":
+            affix = "固有词条不生效"
+        elif pick and entry["fixed"]:
+            affix = "、".join(f"{r['name']} {r['value']}" for r in entry["fixed"])
+            affix += " " + cite(pick)
+        elif pick and entry["fixedState"] == "none":
+            affix = "无固有词条"
+        elif pick:
+            affix = "固有词条待核实"
+        else:
+            affix = "—"
+        grace = entry["grace"]
+        if grace:
+            doc = next(d for d in ev.graces if d["item"] == grace)
+            grace_cell = f"{grace} {cite(doc)}"
+        else:
+            grace_cell = "无"
+        parts = []
+        if pick and slot != "副武器":
+            amount = sum(
+                Decimal(f["value"].rstrip("%"))
+                for f in fixed_rows(pick)
+                if f["name"] == goal and f["unit"] == "%"
+            )
+            if amount > 0:
+                parts.append(f"固定 +{amount}%")
+        if result["reduction"] and slot == "饰品一":
+            parts.append("门槛 -1")
+        if entry["set"]:
+            label = "恩宠" if entry["grace"] else "套装"
+            parts.append(f"{label} {entry['set']} +1 件")
+        rows.append(f"| {slot} | {item} | {affix} | {grace_cell} | {'；'.join(parts) or '—'} |")
+    set_lines = []
+    grace_lines = []
+    other_lines = [
+        f"- 固定词条合计：**{row['name']} {row['sum']}**（{'、'.join(row['slots'])}）"
+        for row in result["totals"]
+    ]
+    if result["reduction"]:
+        other_lines.append("- 八尺琼勾玉：固定套装与恩宠的每组门槛各 -1（减免不叠加）")
+    for group in result["sets"]:
+        doc = next(
+            d
+            for d in (ev.graces if group["kind"] == "恩宠" else ev.sets)
+            if d["item"] == group["name"]
+        )
+        active = [t for t in group["tiers"] if t["active"]]
+        count_text = f"实穿 {group['count']} 件"
+        if result["reduction"]:
+            count_text += f"，减免后计 {group['count'] + 1} 件"
+        if group["kind"] == "固定套装":
+            for tier in active:
+                set_lines.append(
+                    f"- **{group['name']}**（{count_text}）："
+                    f"{tier['pieces']} 件效果 → {tier['effect']} {cite(doc)}"
+                )
+            if not active:
+                set_lines.append(f"- **{group['name']}**（{count_text}）：未触发门槛")
+        else:
+            for tier in active:
+                grace_lines.append(
+                    f"- **{group['name']}**（恩宠，{count_text}）："
+                    f"{tier['pieces']} 件效果 → {tier['effect']} {cite(doc)}"
+                )
+            if not active:
+                grace_lines.append(
+                    f"- **{group['name']}**（恩宠，{count_text}）："
+                    f"未触发门槛，仅满足指定恩宠 {cite(doc)}"
+                )
+    head = ["| 部位 | 装备 | 词条 | 恩宠 | 加成 |", "|---|---|---|---|---|"]
+    return [
+        _grace_requirement(result, ev),
+        "### 分部位配装",
+        *head,
+        *rows,
+        "### 套装效果",
+        *(set_lines or ["- 无"]),
+        "### 恩宠效果",
+        *(grace_lines or ["- 无（本方案不使用恩宠）"]),
+        "### 其他加成",
+        *(other_lines or ["- 无"]),
+    ]
 
 
 def recommend(gear, ev, target, run=None):
@@ -286,7 +360,7 @@ def recommend(gear, ev, target, run=None):
             },
         )
     cite = Citations()
-    rows, notes, info = verify(gear, ev, goal, style, best, cite)
+    result, picks, info = verify(gear, ev, goal, style, best, cite)
     power = best[0][1]
     if goal == POWER:
         lines = [f"按**{style}**风格试算，忍术威力 **+{power} 点**，按中文 Wiki 参考值单列。"]
@@ -294,18 +368,15 @@ def recommend(gear, ev, target, run=None):
         lines = [f"按**{style}**风格试算，{goal}直接加成 **+{best[0][0]}%**。"]
         if power:
             lines.append(f"另有忍术威力 **+{power} 点**，按中文 Wiki 参考值单列。")
-    head = ["| 位置 | 装备 | 固定词条、套装或恩宠 |", "|---|---|---|"]
-    lines += ["### 核心装备", *head, *rows, "### 加成明细", *notes]
+    lines += format_plan(result, picks, ev, goal, cite)
     alt = max(winners, key=lambda x: x[0][1])
     if alt[0][1] > power:
-        other, other_notes, extra = verify(gear, ev, goal, style, alt, cite)
+        other_result, other_picks, extra = verify(gear, ev, goal, style, alt, cite)
         info["恩宠备选"] = extra
         lines += [
             "### 恩宠备选 · 威力另计",
             f"直接加成 **+{alt[0][0]}%**，另有忍术威力 **+{alt[0][1]} 点**。没有换算依据，无法判断两套实战高低。",
-            *head,
-            *other,
-            *other_notes,
+            *format_plan(other_result, other_picks, ev, goal, cite),
         ]
     if best[2] or alt[2]:
         lines.append("恩宠需在无固定套装的合规装备上实际获得，每件只计一个恩宠。表中为目标搭配。")

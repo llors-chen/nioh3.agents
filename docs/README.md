@@ -5,10 +5,10 @@
 | 文件 | 职责 | 历史 |
 | --- | --- | --- |
 | [game-root/AGENTS.md](latest/game-root/AGENTS.md.md) | 维护游戏根目录唯一的规则文件，限定项目写入边界和两层日志要求。明确密钥不得进入对话、日志、文档或交付包，约束外部资料传输 | [变更](changes/game-root/AGENTS.md.md) |
-| [AGENTS.md](latest/AGENTS.md.md) | 明确装备优先级、静态来源边界、长期记忆和推理隐私规则 | [变更](changes/AGENTS.md.md) |
+| [AGENTS.md](latest/AGENTS.md.md) | 明确装备优先级、静态来源边界、长期记忆、推理隐私规则，以及新功能走 PR、缺陷修复直接提交 main 并以定向回归验收的流程 | [变更](changes/AGENTS.md.md) |
 | [.gitignore](latest/.gitignore.md) | 排除截图、存档、私有配置、缓存与运行数据 | [变更](changes/.gitignore.md) |
-| [pyproject.toml](latest/pyproject.toml.md) | 声明 0.7.2 及本机识别、图片处理、简繁转换、检索与近似匹配依赖 | [变更](changes/pyproject.toml.md) |
-| [uv.lock](latest/uv.lock.md) | 锁定 0.7.2 的 OCR、图像、LangChain 与模糊检索依赖 | [变更](changes/uv.lock.md) |
+| [pyproject.toml](latest/pyproject.toml.md) | 声明 0.7.3 及本机识别、图片处理、简繁转换、检索与近似匹配依赖 | [变更](changes/pyproject.toml.md) |
+| [uv.lock](latest/uv.lock.md) | 锁定 0.7.3 的 OCR、图像、LangChain 与模糊检索依赖 | [变更](changes/uv.lock.md) |
 | [nioh/__init__.py](latest/nioh/__init__.py.md) | 在模块加载前关闭 LangChain 和 LangSmith 的环境追踪开关 | [变更](changes/nioh/__init__.py.md) |
 | [nioh/knowledge/collect.py](latest/nioh/knowledge/collect.py.md) | 合并 Wiki、静态装备与词条资料、十槽规则及目录元数据 | [变更](changes/nioh/knowledge/collect.py.md) |
 | [nioh/knowledge/store.py](latest/nioh/knowledge/store.py.md) | 校验相对路径，拒绝越界与链接，使用同目录临时文件替换快照 | [变更](changes/nioh/knowledge/store.py.md) |
@@ -17,7 +17,7 @@
 | [nioh/retrieval/search.py](latest/nioh/retrieval/search.py.md) | 通过跳表定位单件、套装和词条，按风格与部位排序；effects 全量召回目标短语证据，不做前四名截断 | [变更](changes/nioh/retrieval/search.py.md) |
 | [nioh/retrieval/evidence.py](latest/nioh/retrieval/evidence.py.md) | 按目标全量收集直接百分比与忍具术、幻术、属性攻击、威力、武家和条件等参考证据，解析多个指定恩宠与否定说法，生成带出处的增伤或威力依据 | [变更](changes/nioh/retrieval/evidence.py.md) |
 | [nioh/retrieval/routing.py](latest/nioh/retrieval/routing.py.md) | 定义模型意图路由的固定工具、系统提示词与计划校验；只发送问题与工具说明，无效计划回退规则解析 | [变更](changes/nioh/retrieval/routing.py.md) |
-| [nioh/retrieval/builds.py](latest/nioh/retrieval/builds.py.md) | 识别十七类直接百分比目标与忍术威力目标，区分配装请求与未识别目标，只用检索证据联合试算固定套装与恩宠占槽、门槛和减免，单列威力备选并由配装器复核 | [变更](changes/nioh/retrieval/builds.py.md) |
+| [nioh/retrieval/builds.py](latest/nioh/retrieval/builds.py.md) | 识别十七类直接百分比目标与忍术威力目标，只用检索证据联合试算并由配装器复核；按“恩宠需求→十部位配装（部位/装备/词条/恩宠/加成）→套装效果→恩宠效果→其他加成”固定格式输出 | [变更](changes/nioh/retrieval/builds.py.md) |
 | [nioh/retrieval/chain.py](latest/nioh/retrieval/chain.py.md) | 协调模型意图路由与规则兜底、目标证据检索、增伤依据、配装试算、未识别目标的模型推理、两段系统提示词/工具定义/历史/预留缓冲装配与引用校验 | [变更](changes/nioh/retrieval/chain.py.md) |
 | [nioh/retrieval/diagnostics.py](latest/nioh/retrieval/diagnostics.py.md) | 记录逐轮分层步骤、耗时、回退、意图路由与自修正边界，维护工具定义目录并输出上下文装配，过滤敏感信息和模型推理 | [变更](changes/nioh/retrieval/diagnostics.py.md) |
 | [nioh/web/server.py](latest/nioh/web/server.py.md) | 提供截图识别、文本候选、问答和配装接口，分别限制图片与 JSON 请求大小 | [变更](changes/nioh/web/server.py.md) |
@@ -34,7 +34,7 @@
 | [tests/retrieval/test_agent.py](latest/tests/retrieval/test_agent.py.md) | 验证配装证据、恩宠计件与联合占槽、刺击/追击目标、未识别目标模型推理、历史预留信息、过滤边界、模型回退与诊断隔离 | [变更](changes/tests/retrieval/test_agent.py.md) |
 | [tests/retrieval/test_chain.py](latest/tests/retrieval/test_chain.py.md) | 对照集合验证跳表求交，检查筛选、无结果、模拟生成与失败回退 | [变更](changes/tests/retrieval/test_chain.py.md) |
 | [tests/web/test_app.py](latest/tests/web/test_app.py.md) | 覆盖浏览器刷新恢复、删除会话、十槽界面、风格切换与调试页上下文装配 | [变更](changes/tests/web/test_app.py.md) |
-| [.github/workflows/ci.yml](latest/.github/workflows/ci.yml.md) | 在推送、PR 和手动运行时执行双版本检查，主分支推送成功后上传源码包 | [变更](changes/.github/workflows/ci.yml.md) |
+| [.github/workflows/ci.yml](latest/.github/workflows/ci.yml.md) | PR 与手动运行执行 Python 3.11 全量检查；主分支推送只打包上传源码包，不强制全量测试 | [变更](changes/.github/workflows/ci.yml.md) |
 | [config/models/model.example.toml](latest/config/models/model.example.toml.md) | 启用高强度思考，默认输出预算调整为 4096 tokens | [变更](changes/config/models/model.example.toml.md) |
 | [nioh/knowledge/equipment.py](latest/nioh/knowledge/equipment.py.md) | 规范套装名，去除用于说明人物的尾注以关联武器和防具 | [变更](changes/nioh/knowledge/equipment.py.md) |
 | [nioh/models/deepseek.py](latest/nioh/models/deepseek.py.md) | 固定官方端点，默认 high 思考，只使用最终回答，忽略推理字段；提供实际系统提示词与仅问题+工具说明的 JSON 意图路由调用 | [变更](changes/nioh/models/deepseek.py.md) |

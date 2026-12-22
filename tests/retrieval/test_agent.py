@@ -259,6 +259,11 @@ def test_grace_retrieval(agent):
     r = app.chain.invoke({"question": QUESTION})
     assert "20.5%" in r["answer"] and "示例天" in r["answer"]
     assert "威力神" in r["answer"] and "83%" not in r["answer"]
+    assert "| 部位 | 装备 | 词条 | 恩宠 | 加成 |" in r["answer"]
+    requirement = r["answer"].split("### 分部位配装")[0]
+    assert "**恩宠需求**：" in requirement and "**示例天**" in requirement
+    assert "### 套装效果" in r["answer"] and "### 恩宠效果" in r["answer"]
+    assert "### 其他加成" in r["answer"] and "| 副武器 |" in r["answer"]
     assert any(
         s["tool"] == "Index.effects" and s["output"]["恩宠"] == 3 for s in r["debug"]["steps"]
     )
@@ -542,6 +547,23 @@ def test_thrust_goals_build(agent):
     r = app.chain.invoke({"question": "给我一套刺击伤害最高的配装"})
     assert r["mode"] == "配装试算" and "12.2%" in r["answer"]
     assert "试枪" in r["answer"] and "刺套" in r["answer"]
+    answer = r["answer"]
+    assert "| 部位 | 装备 | 词条 | 恩宠 | 加成 |" in answer
+    for slot in [
+        "主武器",
+        "副武器",
+        "饰品一",
+        "饰品二",
+        "远程武器",
+        "头部",
+        "身体",
+        "手臂",
+        "腿部",
+        "足部",
+    ]:
+        assert f"| {slot} |" in answer
+    assert "**恩宠需求**：无" in answer and "| 主武器 | 试枪 | 刺击伤害 +4.2%" in answer
+    assert "### 套装效果" in answer and "### 恩宠效果" in answer and "### 其他加成" in answer
     steps = {s["stage"]: s for s in r["debug"]["steps"]}
     assert steps["知识检索"]["tool"] == "Index.effects"
     assert "改写复查" not in steps
