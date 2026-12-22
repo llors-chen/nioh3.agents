@@ -14,6 +14,19 @@ $('gearTab').onclick=async () => {
   if (catalog) return
   try {
     catalog=await api('equipment')
+    for(const build of Object.values(builds)) {
+      for(const choice of Object.values(build)) {
+        const upgrades=catalog.legacy[choice.id]
+        if(!upgrades || !choice.rolls) continue
+        const rows=[]
+        for(const r of choice.rolls) {
+          const key=upgrades[r.key] ?? r.key
+          if(!key || rows.some(old=>old.key===key && old.value===r.value)) continue
+          rows.push({key,value:r.value})
+        }
+        choice.rolls=rows
+      }
+    }
     catalog.items.push(...catalog.unnamed)
     for(const d of catalog.items) byId.set(d.uid,d)
     for(const tag of ['近战','饰品','远程','弓','火枪','大炮','头部','身体','手臂','腿部','足部'])
@@ -61,7 +74,7 @@ function drawGear() {
     }
     const d=byId.get(select.value)
     const chosen=build[slot]?.rolls || []
-    const edit=add(card,'button',chosen.length?'编辑词条 · '+chosen.length:'＋ 录入词条','editBtn')
+    const edit=add(card,'button',chosen.length?'编辑词条 · '+chosen.length:d?'编辑词条':'＋ 录入词条','editBtn')
     edit.onclick=()=>openEditor(slot)
     const recorded=add(card,'div','','recorded')
     recorded.dataset.slot=slot
@@ -76,7 +89,7 @@ function drawGear() {
       grace.value=build[slot].grace || ''
       grace.onchange=()=>{ build[slot].grace=grace.value; evaluateBuild() }
     }
-    add(card,'p',slot==='副武器'?'武器词条未生效，套装照常计数':'固有参考 · '+(attrs.固有词条 || '未核实'))
+    if(slot==='副武器') add(card,'p','词条不生效，套装照常计数')
     for(const field of ['重量','坚忍度','特殊效果需求','参考能力值','崩解','接招'])
       if (attrs[field]) add(card,'small',field+' '+attrs[field]+'　')
     const source=add(card,'div','','links')
@@ -106,6 +119,11 @@ async function evaluateBuild() {
       box.replaceChildren()
       const entry=r.entries.find(e=>e.slot===box.dataset.slot)
       if (!entry) continue
+      if (!entry.fixed.length) add(box,'small',entry.fixedState==='none'?'无固定词条':'固定词条待核实')
+      for(const f of entry.fixed) {
+        const status=!entry.active?'未生效':f.source==='confirmed'?'已校正':'参考'
+        add(box,'div','固定 · '+f.name+' '+f.value+' · '+status,entry.active?'innate':'off')
+      }
       for(const roll of entry.rolls) {
         const status=!entry.active?' · 未生效':roll.verified?'':' · 超出表值'
         add(box,'div',roll.name+' '+roll.value+status,entry.active&&roll.verified?'on':'off')
@@ -113,15 +131,19 @@ async function evaluateBuild() {
     }
     panel.replaceChildren()
     add(panel,'strong','已装备 '+r.entries.length+' / 10　·　套装需求减免 '+r.reduction)
-    add(panel,'h3','已录入词条 · 同名同单位合计')
+    add(panel,'h3','属性合计 · 固定与附加')
     if (!r.totals.length) add(panel,'small','尚无可合计的数值词条')
     for (const row of r.totals) add(panel,'div',row.name+'　'+row.sum+'　·　'+row.slots.join('、'))
-    add(panel,'p','仅合计已确认且符合目录范围的数值。副武器、固有参考、等级、套装和未核实数值不计入。原始加总不代表最终战斗增益。')
+    add(panel,'p','固定词条按参考值计算，校正后只用实测值。副武器、等级及超出表值的附加词条不计入。套装减免单独计算。')
     for(const s of r.sets) {
       add(panel,'h3',s.name+'　'+s.count+' 件')
       for(const t of s.tiers) add(panel,'div',(t.active?'已激活':'未达成')+'　'+t.pieces+' 件　'+t.effect,t.active?'on':'off')
     }
-  } catch { panel.textContent='配装无效，请核对风格与位置。' }
+  } catch {
+    if(request!==loadoutRequest) return
+    panel.textContent='请编辑对应位置，移除旧版重复或不匹配的词条后重新保存。'
+    $('buildState').textContent='配装待核对，尚未保存'
+  }
 }
 async function findAffixes() {
   const current=++affixRequest

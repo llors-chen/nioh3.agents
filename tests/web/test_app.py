@@ -96,7 +96,7 @@ def test_chat(site, width):
         page.set_default_timeout(5000)
         page.goto(site)
         page.get_by_text("琢技如何充能？").click()
-        page.locator("summary").first.click()
+        page.locator("details:not(.trace) summary").first.click()
         assert page.locator("details p").is_visible()
         assert "[1]" in page.locator("article").inner_text()
         page.get_by_role("button", name="知识图谱").click()
@@ -110,10 +110,22 @@ def test_chat(site, width):
             page.locator("#question").fill(q)
             page.locator("#question").press("Enter")
             page.locator("article p").filter(has_text=part).first.wait_for()
+        page.locator(".trace summary").last.click()
         assert "追问主题" in page.locator(".trace").last.inner_text()
+        assert page.locator(".answer h3").last.inner_text().startswith("幻刃")
+        assert page.locator(".answer li strong").last.inner_text() == "接招"
         page.reload()
         page.locator("article p").filter(has_text="31").first.wait_for()
         assert not page.locator(".trace").count()
+        assert page.locator(".answer li strong").last.inner_text() == "接招"
+        page.evaluate(
+            """text => renderAnswer(document.getElementById('history'), text)""",
+            "结论 [1]\n### 数值\n- **伤害** +5%\n1. 核对\n|名称|效果|\n|---|---|\n|弓|<img src=x>|",
+        )
+        assert page.locator(".answer table td").last.inner_text() == "<img src=x>"
+        assert not page.locator(".answer img").count()
+        assert page.locator(".answer ol li").last.inner_text() == "核对"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator("#gearTab").click()
         page.locator(".slot").first.wait_for()
         assert page.locator(".slot").count() == 10

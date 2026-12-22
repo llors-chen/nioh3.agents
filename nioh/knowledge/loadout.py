@@ -3,7 +3,16 @@
 from collections import Counter, defaultdict
 
 from .catalog import PARTS, RANGED, SLOTS
-from .rolls import RollBook, allowed, canonical, item_tag, similarity, summarize
+from .rolls import (
+    REDUCTION,
+    RollBook,
+    allowed,
+    canonical,
+    fixed_rows,
+    item_tag,
+    similarity,
+    summarize,
+)
 
 STYLES = ("武士", "忍者")
 
@@ -51,6 +60,7 @@ class Loadout:
     def options(self):
         return {
             "sets": self.sets,
+            "legacy": self.rolls.legacy_keys(self.items.values()),
             "slots": SLOTS,
             "unnamed": list(self.unnamed.values()),
             "graces": sorted(set(self.graces)),
@@ -100,10 +110,12 @@ class Loadout:
                 names.append({"id": d["uid"], "item": d["item"], "score": score})
         names.sort(key=lambda r: (-r["score"], -len(r["item"])))
         tag = item_tag(item) if item else None
+        fixed = fixed_rows(item) if item else []
         return {
+            "fixed": fixed,
             "items": names[:5],
-            "options": self.rolls.choices(tag) if item else [],
-            "lines": [self.rolls.match(line, tag) for line in lines] if item else [],
+            "options": self.rolls.choices(tag, fixed) if item else [],
+            "lines": [self.rolls.match(line, tag, fixed) for line in lines] if item else [],
         }
 
     def evaluate(self, style, choices):
@@ -121,10 +133,10 @@ class Loadout:
             if not d or slot not in d["slots"] or d["style"] not in (style, "通用"):
                 raise ValueError
             attrs = d["attrs"]
-            rolls = self.rolls.checked(d, choice.get("rolls", []))
-            if d["item"] == "八尺琼勾玉" or any(
-                r["verified"] and r["name"] == "组合效果的所需装备数" and r["value"] == "-1"
-                for r in rolls
+            rolls, fixed = self.rolls.checked(d, choice.get("rolls", []))
+            if slot != "副武器" and any(
+                r["verified"] and r["name"] == REDUCTION and r["value"] == "-1"
+                for r in rolls + fixed
             ):
                 reduction = 1
             if grace and ("套装" in attrs or grace not in self.graces):
@@ -139,7 +151,14 @@ class Loadout:
                     "set": name,
                     "active": slot != "副武器",
                     "rolls": rolls,
-                    "effect": attrs.get("固有词条", "未标注")
+                    "fixed": fixed,
+                    "fixedState": "known"
+                    if fixed
+                    else "none"
+                    if attrs.get("固有词条") == "无"
+                    else "unknown",
+                    "effect": "、".join((r["name"] + " " + r["value"]).strip() for r in fixed)
+                    or attrs.get("固有词条", "未标注")
                     if slot != "副武器"
                     else "不计武器词条",
                 }

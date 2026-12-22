@@ -4,6 +4,7 @@ import json
 import re
 from urllib.request import urlopen
 
+from .innate import ACCESSORY_URL, ARMOR_URL, HELMETS, accessory, armor_effect, wiki_name
 from .store import checked
 
 REV = "2409a4fdb9fbf948f65d3958ec94c2b31d5b5404"
@@ -74,6 +75,11 @@ def catalog_doc(table, node, attrs, **extra):
 
 def build_catalog(tables, wiki):
     refs = [d for d in wiki if d.get("item") and d["source"] == "wiki"]
+    labels = {
+        r["effect_id"]: r["name"].removeprefix("(同名固定)").strip()
+        for r in tables["accessory_affixes"]["affixes"]
+        if r["name"].startswith("(同名固定)")
+    }
     members = {}
     for table in ("equipment_items", "accessory_items"):
         for row in tables[table]["items"]:
@@ -96,8 +102,8 @@ def build_catalog(tables, wiki):
             ref = None
             linked = None
             if group == "饰品":
-                if name == "八尺琼勾玉":
-                    attrs["固有词条"] = "组合效果的所需装备数 -1"
+                if effect := accessory(name, style, labels):
+                    attrs["固有词条"] = effect
                 linked = next(
                     (
                         d
@@ -118,6 +124,11 @@ def build_catalog(tables, wiki):
                     and "守护灵" not in d["group"]
                     and (
                         name == d["item"]
+                        or (
+                            group == "头部"
+                            and "特殊头盔" in d["group"]
+                            and wiki_name(name) == wiki_name(d["item"])
+                        )
                         or name.startswith(d["item"] + " ")
                         or (
                             "／" in name
@@ -141,10 +152,19 @@ def build_catalog(tables, wiki):
                             if "特殊头盔" in ref["group"]
                             else component(raw, PARTS.index(group), k == "固有词条")
                         )
+                        if not v and k == "固有词条":
+                            v = armor_effect(raw, PARTS.index(group))
                         if v:
                             attrs[k] = v
             elif group != "饰品":
-                ref = next((d for d in refs if d["item"] == name and d["group"] == group), None)
+                candidates = [
+                    d
+                    for d in refs
+                    if d["group"] == group and wiki_name(d["item"]) == wiki_name(name)
+                ]
+                exact = [d for d in candidates if d["item"] == name]
+                matches = exact or candidates
+                ref = matches[0] if len(matches) == 1 else None
                 if ref:
                     attrs.update(
                         {
@@ -155,6 +175,8 @@ def build_catalog(tables, wiki):
                     )
                 if group not in RANGED:
                     attrs["生效规则"] = "主武器词条生效，副武器仅计入套装件数"
+            if group == "头部" and not ref and (style, name) in HELMETS:
+                attrs["固有词条"] = HELMETS[style, name]
             if ref:
                 for field in ("特殊效果需求", "套装", "工法书"):
                     if field in ref["attrs"]:
@@ -170,6 +192,10 @@ def build_catalog(tables, wiki):
                 uid=str(row["item_id"]),
                 wiki_url=ref["url"] if ref else "",
             )
+            if group == "头部" and not ref and "固有词条" in attrs:
+                doc["wiki_url"] = ARMOR_URL
+            if group == "饰品" and "固有词条" in attrs:
+                doc["wiki_url"] = ACCESSORY_URL
             if linked:
                 doc["wiki_url"] = linked["url"]
             for slot in slots:
