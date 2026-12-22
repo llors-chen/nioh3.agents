@@ -61,6 +61,12 @@ function showDiagnostic() {
   add(policy,'summary','回退策略与自修正边界')
   const rules=add(policy,'ul','')
   for(const limit of data.limits) add(rules,'li',limit)
+  if(data.context && Object.keys(data.context).length) {
+    const ctx=add(root,'details','','policy')
+    ctx.open=true
+    add(ctx,'summary','上下文装配 · 系统提示词 / 工具定义 / 历史检索 / 预留缓冲')
+    for(const [title,content] of Object.entries(data.context)) field(ctx,title,content)
+  }
   const header=add(root,'div','','debugTitle')
   add(header,'h3','执行顺序')
   const expand=add(header,'button','展开全部')

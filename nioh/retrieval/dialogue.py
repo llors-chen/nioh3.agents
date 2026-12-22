@@ -27,13 +27,32 @@ class Sessions:
         )
         self.db.execute("CREATE INDEX IF NOT EXISTS by_token ON turns(token,id)")
 
-    def read(self, token, question=""):
+    def read_context(self, token, question=""):
+        """Return history plus a bounded description of how the window was assembled."""
         with self.lock:
+            total = self.db.execute(
+                "SELECT COUNT(*) FROM turns WHERE token=?", (token,)
+            ).fetchone()[0]
             rows = self.db.execute(
                 "SELECT data FROM turns WHERE token=? ORDER BY id DESC LIMIT ?", (token, self.limit)
             ).fetchall()
+            memory = {
+                "已存轮数": total,
+                "窗口上限": self.limit,
+                "同主题预留槽位": 1 if self.limit > 1 else 0,
+                "初始载入轮数": len(rows),
+                "同主题召回": {
+                    "命中": False,
+                    "原因": "无历史"
+                    if not rows
+                    else "窗口未满"
+                    if len(rows) < self.limit
+                    else "未找到更早的同主题",
+                },
+            }
             if not rows:
-                return secrets.token_urlsafe(24), []
+                memory["最终载入轮数"] = 0
+                return secrets.token_urlsafe(24), [], memory
             history = [json.loads(r[0]) for r in reversed(rows)]
             if question and len(history) == self.limit and self.limit > 1:
                 # Reserve one context slot for an earlier matching topic.
@@ -45,9 +64,22 @@ class Sessions:
                     turn = json.loads(row[0])
                     topic = turn["focus"].split("（")[0].strip()
                     if len(topic) > 1 and topic in question:
+                        replaced = history[0]["question"]
                         history = [turn, *history[1:]]
+                        memory["同主题召回"] = {
+                            "命中": True,
+                            "话题": topic,
+                            "召回轮次": "更早一轮",
+                            "替换最早轮": replaced[:100],
+                            "保留最近轮数": len(history) - 1,
+                        }
                         break
-            return token, history
+            memory["最终载入轮数"] = len(history)
+            return token, history, memory
+
+    def read(self, token, question=""):
+        token, history, _ = self.read_context(token, question)
+        return token, history
 
     def history(self, token, preview=False):
         with self.lock:

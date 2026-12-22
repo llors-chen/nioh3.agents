@@ -120,6 +120,16 @@ def test_chat(site, width):
         page.get_by_role("button", name="展开全部").click()
         page.locator(".debugField pre").filter(has_text="幻刃的崩解").first.wait_for()
         assert "Index.search" in page.locator("#debugBody").inner_text()
+        dbg = page.locator("#debugBody").inner_text()
+        for term in [
+            "上下文装配",
+            "系统提示词",
+            "工具定义",
+            "历史检索",
+            "预留缓冲",
+            "同主题预留槽位",
+        ]:
+            assert term in dbg, term
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator("#debugTurn").select_option("1")
         page.locator("#toAnswer").click()

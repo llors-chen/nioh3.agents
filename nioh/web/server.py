@@ -181,10 +181,16 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
             if self.path == "/api/search":
                 return self.reply(assistant.index.search(**params))
             started = perf_counter()
-            token, history = sessions.read(token, q)
+            token, history, memory = sessions.read_context(token, q)
             read_ms = round((perf_counter() - started) * 1000, 3)
             result = assistant.chain.invoke(
-                {**params, "history": history, "started": started, "read_ms": read_ms}
+                {
+                    **params,
+                    "history": history,
+                    "memory": memory,
+                    "started": started,
+                    "read_ms": read_ms,
+                }
             )
             if assistant.remote.sensitive(json.dumps(result, ensure_ascii=False)):
                 return self.reply({}, 422)

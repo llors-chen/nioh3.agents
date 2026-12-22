@@ -26,6 +26,12 @@ def wants_overview(question):
     return bool(re.search(OVERVIEW, q) and not re.search(BUILD, q))
 
 
+def build_intent(question):
+    """A request for a concrete build, even when its damage goal is not recognized yet."""
+    q = canonical(question)
+    return bool(re.search(BUILD, q)) and not wants_overview(question)
+
+
 def objective(question):
     q = (
         canonical(question)
@@ -37,7 +43,12 @@ def objective(question):
         .replace("忍具增伤", "忍具术伤害")
         .replace("忍具输出", "忍具术伤害")
         .replace("近战伤害", "近距离攻击伤害")
+        .replace("追击与近身刺击伤害", "追击和近身刺击伤害")
     )
+    if "追击和近身刺击伤害" not in q:
+        q = q.replace("近身刺击伤害", "追击和近身刺击伤害").replace(
+            "追击伤害", "追击和近身刺击伤害"
+        )
     goal = next((g for g in GOALS if g in q.replace("忍术伤害吸取体力", "")), None)
     if not goal and POWER in q and not re.search("忍术伤害|忍具术伤害|幻术伤害", q):
         goal = POWER
