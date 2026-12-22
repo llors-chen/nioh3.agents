@@ -1,5 +1,11 @@
 # `nioh/web/style.css` 变更记录
 
+## 版本 0.9.0 · 2026-12-23
+
+新增记忆页（`#profilePanel`、`.profileControls`、`.profileBlock`）与回答反馈（`.feedback`、选中/禁用状态）样式。
+
+验证方式为 `test_memory_panel` 与 390/1100 像素布局检查。
+
 ## 版本 0.7.5 · 2026-12-22
 
 新增 `.tools .online-toggle` 与复选框的紧凑不伸缩样式，保证“联网补充”在桌面和手机工具条内不挤压输入框。

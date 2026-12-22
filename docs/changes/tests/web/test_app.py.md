@@ -1,5 +1,11 @@
 # `tests/web/test_app.py` 变更记录
 
+## 版本 0.9.0 · 2026-12-23
+
+新增 `test_profile_feedback_api`（memory 命令、偏好、反馈、清除、非法输入）与 `test_memory_panel`（记忆页、刷新持久化、反馈、清除）；随用户标识/反馈按钮适配既有浏览器用例。
+
+验证方式为 `scripts/dev/run.ps1 test web`（10 项通过）。
+
 ## 版本 0.7.5 · 2026-12-22
 
 新增断言：浏览器“联网补充”复选框默认未勾选；`/api/ask` 的 `online` 非布尔值返回 400。

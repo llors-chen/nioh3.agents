@@ -17,6 +17,7 @@ from .diagnostics import TOOL_DEFINITIONS, Run, previews, public_text
 from .dialogue import resolve
 from .evidence import named_graces, overview, retrieve_effects
 from .intent import infer as infer_intent
+from .profile import apply_preferences, build_recall_question, recall_requested
 from .routing import parse_plan, router_system_prompt, router_tool_lines
 from .search import Index, keywords, terms
 
@@ -218,6 +219,7 @@ class Assistant:
         read_ms = params.pop("read_ms", None)
         memory = params.pop("memory", None) or {}
         online = bool(params.pop("online", False))
+        preferences = params.pop("preferences", None) or {}
         run.memory = memory
         original = params["question"]
         source = params.get("source", "all")
@@ -266,8 +268,31 @@ class Assistant:
             )
             if topic:
                 q = topic + " " + original
+        memory_applied = []
+        if source != "free" and preferences.get("last_build") and recall_requested(original):
+            recalled = build_recall_question(preferences["last_build"])
+            if recalled:
+                q = recalled
+                memory_applied.append("上次配装")
         target = objective(q)
+        if source != "free" and target is not None and preferences:
+            q, pref_applied = apply_preferences(q, preferences, self.gear.graces)
+            if pref_applied:
+                target = objective(q)
+                memory_applied.extend(pref_applied)
         overview_flag = wants_overview(q)
+        if memory_applied:
+            run.profile = {
+                "已套用": memory_applied,
+                "偏好": {k: v for k, v in preferences.items() if k != "last_build"},
+            }
+            run.add(
+                "长期记忆",
+                "Profile.apply",
+                {"偏好": run.profile["偏好"]},
+                {"已套用": memory_applied, "实际检索": q},
+                "完成",
+            )
         run.add(
             "上下文解析",
             "resolve",
@@ -709,6 +734,8 @@ class Assistant:
         if getattr(run, "web", None) and run.web.get("关键词"):
             run.context["联网检索"] = run.web
             run.context["预留缓冲"]["联网检索结果数"] = len(run.web.get("联网结果", []))
+        if getattr(run, "profile", None):
+            run.context["长期记忆"] = run.profile
         route_note = reason or (
             "用户选择自由问答"
             if source == "free"
@@ -831,8 +858,10 @@ class Assistant:
             "回退" if run.fallback else "完成",
         )
         trace = []
-        if q != original:
+        if q != original and not getattr(run, "profile", {}).get("已套用"):
             trace.append("追问主题 · " + q.removesuffix(original).strip())
+        if getattr(run, "profile", {}).get("已套用"):
+            trace.append("长期记忆 · 已套用 " + "、".join(run.profile["已套用"]))
         if planning.get("used"):
             used = planning["used"]
             label = used.get("goal") or (
@@ -873,6 +902,8 @@ class Assistant:
                 trace.append("本机证据检索与确定性试算；装备目录数据未发送给模型")
         trace.append("回答方式 · " + mode)
         basis = build_basis(mode, original, q, trace, docs, planning, getattr(run, "web", None))
+        if getattr(run, "profile", None):
+            basis["长期记忆"] = run.profile
         return {
             "answer": text,
             "mode": mode,

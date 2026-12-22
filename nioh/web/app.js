@@ -38,6 +38,8 @@ api('status').then(s => {
 function tab(graph) {
   $('debugPanel').hidden=true
   $('debugTab').classList.remove('active')
+  $('profilePanel').hidden=true
+  $('memoryTab').classList.remove('active')
   $('gear').hidden = true
   $('gearTab').classList.remove('active')
   $('memory').hidden = graph
@@ -111,7 +113,7 @@ $('ask').onsubmit = async e => {
   e.preventDefault()
   const question = $('question').value.trim()
   if (!question || $('send').disabled) return
-  const data = {question, session, source: $('source').value, required: $('required').disabled ? [] : $('required').value.split(/\s+/).filter(Boolean), online: $('online').checked && $('source').value==='all'}
+  const data = {question, session, user: getUser(), source: $('source').value, required: $('required').disabled ? [] : $('required').value.split(/\s+/).filter(Boolean), online: $('online').checked && $('source').value==='all'}
   if (secret.test(question) || secret.test($('required').value)) {
     $('question').value = $('required').value = ''
     add($('history'),'article',warning)
@@ -129,7 +131,7 @@ $('ask').onsubmit = async e => {
     if (!result.isConnected) return
     session = r.session
     bubble.textContent = question
-    renderTurn(result,r,question)
+    renderTurn(result,r,question,$('history').querySelectorAll('article').length)
     const threads = saved()
     if (!threads.includes(session)) threads.unshift(session)
     localStorage.setItem('nioh.threads',JSON.stringify(threads))
@@ -202,7 +204,7 @@ function renderAnswer(result, answer) {
   }
 }
 
-function renderTurn(result,r,question=r.question) {
+function renderTurn(result,r,question=r.question,turn=0) {
   result.textContent = ''
   add(result,'small',r.mode)
   registerDiagnostic(result,question,r.debug)
@@ -219,6 +221,7 @@ function renderTurn(result,r,question=r.question) {
     add(d,'p',s.body)
     link(d,s)
   })
+  if (turn) addFeedback(result,r,session,turn)
 }
 function saved() {
   try { return JSON.parse(localStorage.getItem('nioh.threads') || '[]') }
@@ -244,10 +247,10 @@ async function restore(token) {
   localStorage.setItem('nioh.current',session)
   $('history').replaceChildren()
   resetDiagnostics()
-  for (const turn of rows) {
+  rows.forEach((turn,index) => {
     add($('history'),'p',turn.question,'me')
-    renderTurn(add($('history'),'article',''),turn)
-  }
+    renderTurn(add($('history'),'article',''),turn,turn.question,index+1)
+  })
   $('welcome').hidden=$('examples').hidden=true
   $('forget').hidden=false
   if(!$('debugPanel').hidden) showDiagnostic()

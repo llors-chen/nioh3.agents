@@ -121,6 +121,7 @@ class Run:
         self.memory = {}
         self.planning = {}
         self.web = {}
+        self.profile = {}
 
     def clean(self, v):
         if isinstance(v, str):
