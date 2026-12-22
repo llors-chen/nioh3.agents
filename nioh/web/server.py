@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 from ..knowledge import store
 from ..knowledge.loadout import Loadout
 from ..models.deepseek import DeepSeek
+from ..recognition.screenshot import MAX_BYTES, recognize
 from ..retrieval.chain import Assistant
 from ..retrieval.dialogue import Sessions
 
@@ -14,6 +15,7 @@ ASSETS = {
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
     "/gear.js": ("gear.js", "text/javascript"),
+    "/editor.js": ("editor.js", "text/javascript"),
     "/hills.svg": ("hills.svg", "image/svg+xml"),
 }
 
@@ -101,13 +103,32 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
                 "/api/history",
                 "/api/loadout",
                 "/api/affixes",
+                "/api/match",
+                "/api/ocr",
             ):
                 return self.reply({}, 404)
             if not refresh():
                 return self.reply({"error": "配置无效"}, 503)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 8192 or self.headers.get_content_type() != "application/json":
+                if self.path == "/api/ocr":
+                    if not 0 < size <= MAX_BYTES or self.headers.get_content_type() not in (
+                        "image/png",
+                        "image/jpeg",
+                        "image/webp",
+                    ):
+                        return self.reply({}, 415)
+                    try:
+                        lines = recognize(self.rfile.read(size))
+                    except ValueError:
+                        return self.reply({}, 400)
+                    except (RuntimeError, ImportError, OSError):
+                        return self.reply({}, 503)
+                    if any(assistant.remote.sensitive(r["text"]) for r in lines):
+                        return self.reply({}, 422)
+                    return self.reply({"lines": lines})
+                limit = 65536 if self.path in ("/api/loadout", "/api/match") else 8192
+                if not 0 < size <= limit or self.headers.get_content_type() != "application/json":
                     raise ValueError
                 params = json.loads(self.rfile.read(size))
                 if not isinstance(params, dict):
@@ -119,6 +140,15 @@ def create(assistant, port=8733, reload_config=False, database=":memory:"):
                     return self.reply(sessions.history(token, params.get("preview") is True))
                 if self.path == "/api/loadout":
                     return self.reply(gear.evaluate(params.get("style"), params.get("choices")))
+                if self.path == "/api/match":
+                    lines = params.get("lines", [])
+                    if assistant.remote.sensitive(json.dumps(lines, ensure_ascii=False)):
+                        return self.reply({}, 422)
+                    return self.reply(
+                        gear.suggest(
+                            params.get("style"), params.get("slot"), params.get("id"), lines
+                        )
+                    )
                 if self.path == "/api/affixes":
                     query, tag = params.get("query", ""), params.get("tag", "")
                     if not isinstance(query, str) or not isinstance(tag, str) or len(query) > 100:

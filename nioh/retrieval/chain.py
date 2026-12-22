@@ -9,6 +9,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
 from ..knowledge.graph import Graph
+from ..knowledge.rolls import RollBook
 from ..models.deepseek import PRIVATE, DeepSeek
 from .dialogue import resolve
 from .search import Index, keywords, terms
@@ -83,6 +84,11 @@ def extract(question, docs):
     if docs[0]["source"] == "rules":
         return docs[0]["body"] + " [1]"
     if "affix" in docs[0]:
+        if "match_score" in docs[0]:
+            return "可能的词条（需核对）\n" + "\n".join(
+                f"{d['affix']} · {d['attrs']['适用部位']} · 名称相似度 {d['match_score']}%{d['value_note']} [{i}]"
+                for i, d in enumerate(docs, 1)
+            )
         return "\n".join(
             f"{d['affix']} · {d['attrs']['适用部位']} [{i}]"
             for i, d in enumerate(docs, 1)
@@ -120,6 +126,7 @@ class Assistant:
         docs = data["docs"]
         self.index = Index(docs)
         self.graph = Graph(docs)
+        self.rolls = RollBook(d for d in docs if "affix" in d)
         self.remote = remote or DeepSeek()
         self.model = os.getenv("NIOH_OLLAMA_MODEL", "")
         self.stats = {
@@ -141,6 +148,18 @@ class Assistant:
         params = params.copy()
         history = params.pop("history", [])
         original = params["question"]
+        match = re.fullmatch(r"(?:词条匹配|模糊查词条|匹配词条)[：:\s]+(.{1,128})", original)
+        if match and params.get("source", "all") in ("all", "catalog"):
+            candidates = self.rolls.match(match[1], "")["candidates"]
+            docs = []
+            for c in candidates:
+                d = self.rolls.records[c["key"]][0]
+                if all(t in d["body"] for t in params.get("required", [])):
+                    note = ""
+                    if any(ch.isdigit() for ch in match[1]):
+                        note = " · 数值符合" if c["fit"] else " · 数值待核对"
+                    docs.append({**d, "match_score": c["score"], "value_note": note})
+            return original, docs[:4], history, original
         params["question"] = resolve(self.index, original, history)
         docs = self.index.search(**params)
         return params["question"], docs, history, original

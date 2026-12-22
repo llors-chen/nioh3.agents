@@ -59,6 +59,40 @@ details p{background:var(--paper);padding:12px}
   #examples button{font-size:12px;padding:8px}
 }
 
+.gearActions,.editorFoot,.reviewLine label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.gearActions{margin:14px 0}
+#openImport,#matchLines,#saveRolls,.pick{cursor:pointer;background:var(--red);color:#fff;border-radius:9px;padding:8px 15px;font-size:14px}
+.editBtn,#itemHints button{background:var(--paper);color:var(--red);border:1px solid var(--line);padding:5px 10px;border-radius:8px;margin:8px 6px 6px 0;font-size:14px}
+.recorded{font-size:14px;overflow-wrap:anywhere}
+#editor{width:min(760px,96vw);max-height:92dvh;padding:22px 26px 0;border:1px solid var(--line);border-radius:18px;background:#fffefa;color:var(--ink);font-size:14px;overscroll-behavior:contain}
+#editor::backdrop{background:#18221fc2}
+#editor h3{margin-bottom:6px}
+#editor input:not([type=checkbox]),#editor textarea,#editor select{background:#f6f3eb;border:1px solid var(--line);border-radius:8px;padding:8px;width:100%;min-width:0}
+#editor textarea{font-size:14px;margin-top:5px}
+#dropArea{padding:20px 12px;border:1px dashed #b09f89;border-radius:12px;text-align:center;margin:12px 0}
+#dropArea small{display:block;font-size:12px;margin-top:8px}
+#preview{max-width:100%;max-height:240px;margin-top:10px}
+.pick{display:inline-block}
+#shot{display:none}
+.editorPair,.candidate,.rollRow{display:grid;gap:10px;align-items:center;grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin:10px 0}
+.candidate{grid-template-columns:minmax(0,1fr) 108px}
+.rollRow{grid-template-columns:minmax(0,1fr) 108px auto}
+.reviewLine{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.reviewLine input[type=checkbox]{accent-color:var(--red);flex:0 0 auto;height:18px;width:18px}
+.reviewLine small{font-size:12px}
+#manual{margin:10px 0;max-height:220px;overflow:auto}
+#manual button{display:block;padding:7px 4px;border-bottom:1px solid var(--line);width:100%;text-align:left}
+.editorFoot{position:sticky;bottom:0;justify-content:flex-end;padding:15px 0;background:#fffefa;border-top:1px solid var(--line)}
+#saveRolls:disabled{opacity:.45}
+#editError{color:var(--red);flex:1}
+@media(max-width:600px){
+  #editor{padding:14px 13px 0}
+  .rollRow{grid-template-columns:minmax(0,1fr) 80px 45px;gap:4px}
+  .candidate{grid-template-columns:minmax(0,1fr) 85px;gap:5px}
+  .editorPair{grid-template-columns:1fr}
+  .gearActions{gap:6px}
+}
+
 #memory,.gearTitle,#filter,.links{display:flex;align-items:center;gap:12px}
 #memory,.gearTitle{justify-content:space-between}
 #memory{margin-top:18px;font-size:14px}
